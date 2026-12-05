@@ -1,0 +1,33 @@
+workflows:
+  ios-build-test:
+    name: ScanGauge – Build & Test (no signing)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+
+      - name: Generate Xcode project
+        script: xcodegen generate
+
+      - name: Build for simulator
+        script: |
+          xcodebuild \
+            -project ScanGaugeApp.xcodeproj \
+            -scheme ScanGaugeApp \
+            -configuration Debug \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Run unit tests
+        script: |
+          xcodebuild \
+            -project ScanGaugeApp.xcodeproj \
+            -scheme ScanGaugeApp \
+            -configuration Debug \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            CODE_SIGNING_ALLOWED=NO \
+            test
