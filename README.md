@@ -1,4 +1,51 @@
-# ScanGauge 3 iOS App
+# ScanGauge 3
+
+This repo contains two implementations:
+
+- **Web app (`web/`)** — installable PWA, recommended. Runs on iPhone/iPad with no Mac, no Apple Developer account, and no 7-day expiry.
+- **iOS app (`ScanGaugeApp/`)** — the original native SwiftUI app, kept for reference. It has not been compiled (no Xcode in this environment).
+
+## Web app
+
+Mobile-first, offline-capable PWA that photographs a ScanGauge 3 screen, reads the values with Tesseract.js, stores them in IndexedDB, charts trends, alerts on thresholds, and exports a PDF. Photos never leave the device.
+
+### Run locally
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+### Test and build
+
+```bash
+cd web
+npm test          # Vitest + jsdom
+npm run build     # typecheck + production build
+npm run preview   # serve dist/ locally
+```
+
+### Deploy to GitHub Pages
+
+1. Push to `main`.
+2. GitHub → **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+3. The workflow `.github/workflows/pages.yml` builds `web/dist` and deploys it.
+
+For a project site the workflow sets `VITE_BASE=/<repo-name>/`. For a user site (`<user>.github.io`) change it to `VITE_BASE=/`.
+
+### Install on iPhone
+
+Open the Pages URL in Safari → **Share → Add to Home Screen**.
+
+### Web limitations
+
+- No home-screen widget and no share extension (platform limitation).
+- iOS notifications from a PWA are best-effort; the app also shows an in-app alert banner.
+- OCR is slower than Apple Vision; expect a few seconds per photo.
+- Tesseract's worker/language data are cached on first OCR, so the first scan needs a connection.
+
+## iOS app (reference)
 
 Native iOS app that photographs a ScanGauge 3 screen, reads the values with
 Apple Vision OCR, stores them, charts trends, alerts on thresholds, shows a
@@ -125,6 +172,15 @@ limit, no Wi-Fi/AltServer setup needed.
 ## Project layout
 
 ```
+web/                                # installable PWA (primary app)
+  src/
+    components/                     # dashboard, scan, charts, settings, onboarding
+    db/                             # IndexedDB stores (idb)
+    lib/                            # OCR parsing, alerts, PDF, PWA helpers
+    state/                          # React app context
+  public/icons/                     # PWA + Apple touch icons
+  vite.config.ts                    # Vite + PWA manifest/service worker
+.github/workflows/pages.yml         # GitHub Actions: build + deploy web/dist
 project.yml                         # XcodeGen manifest
 codemagic.yaml                      # Codemagic CI (build + test)
 .github/workflows/ios.yml           # GitHub Actions: build + test
