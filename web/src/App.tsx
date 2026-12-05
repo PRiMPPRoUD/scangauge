@@ -1,3 +1,49 @@
-export default function App() {
-  return <h1>ScanGauge 3</h1>;
+import { useState } from 'react';
+import { AppProvider } from './state/AppProvider';
+import { useApp } from './state/AppContext';
+import type { DB } from './db/database';
+import { Onboarding } from './components/Onboarding';
+import { Dashboard } from './components/Dashboard';
+import { ScanView } from './components/ScanView';
+import { ChartsView } from './components/ChartsView';
+import { SettingsView } from './components/SettingsView';
+import { ManualEntry } from './components/ManualEntry';
+import { TabBar, type Tab } from './components/TabBar';
+
+export default function App({ db }: { db: DB }) {
+  return (
+    <AppProvider db={db}>
+      <Shell />
+    </AppProvider>
+  );
+}
+
+function Shell() {
+  const { settings, updateSettings } = useApp();
+  const [tab, setTab] = useState<Tab>('dashboard');
+  const [showManual, setShowManual] = useState(false);
+
+  if (!settings.onboardingDone) {
+    return <Onboarding onDone={() => updateSettings({ onboardingDone: true })} />;
+  }
+
+  return (
+    <div className="app-shell">
+      <main>
+        {tab === 'dashboard' && (
+          <Dashboard
+            onAddPhoto={() => setTab('scan')}
+            onManualEntry={() => setShowManual(true)}
+          />
+        )}
+        {tab === 'scan' && <ScanView onSaved={() => setTab('dashboard')} />}
+        {tab === 'charts' && <ChartsView />}
+        {tab === 'settings' && <SettingsView />}
+      </main>
+
+      <TabBar tab={tab} onChange={setTab} />
+
+      {showManual && <ManualEntry onClose={() => setShowManual(false)} />}
+    </div>
+  );
 }
