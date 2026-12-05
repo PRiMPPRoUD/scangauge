@@ -1,0 +1,215 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useApp } from '../state/AppContext';
+import { allMetrics } from '../db/metrics';
+import { saveReadingWithAlerts } from '../lib/saveReading';
+import { showAlertNotification } from '../lib/notifications';
+import { downscaleImage, type DownscaledImage } from '../lib/image';
+import { extractCandidates } from '../lib/ocr';
+import { bestMatchingMetric } from '../lib/parse';
+import { formatValue } from '../lib/format';
+import type { MetricDef, OcrCandidate, ScreenTab } from '../types';
+
+const TABS: ScreenTab[] = [1, 2, 3];
+
+export function ScanView({
+  initialTab = 1,
+  onSaved,
+  onManualEntry,
+}: {
+  initialTab?: ScreenTab;
+  onSaved?: () => void;
+  onManualEntry?: () => void;
+}) {
+  const { db, refresh } = useApp();
+  const [tab, setTab] = useState<ScreenTab>(initialTab);
+  const [metrics, setMetrics] = useState<MetricDef[]>([]);
+  const [preview, setPreview] = useState<DownscaledImage | null>(null);
+  const [candidates, setCandidates] = useState<OcrCandidate[]>([]);
+  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [status, setStatus] = useState<'idle' | 'ocr' | 'error'>('idle');
+  const [progress, setProgress] = useState(0);
+  const [message, setMessage] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    allMetrics(db).then((loaded) => {
+      if (!cancelled) setMetrics(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [db]);
+
+  const metricNames = useMemo(() => metrics.map((metric) => metric.name), [metrics]);
+
+  const reset = () => {
+    setCandidates([]);
+    setMapping({});
+    setPreview(null);
+    setMessage('');
+    setProgress(0);
+    setStatus('idle');
+    if (inputRef.current) inputRef.current.value = '';
+  };
+
+  const handleFile = async (file: File | undefined) => {
+    if (!file) return;
+
+    setStatus('ocr');
+    setProgress(0);
+    setMessage('');
+    setCandidates([]);
+    setMapping({});
+
+    try {
+      const image = await downscaleImage(file);
+      setPreview(image);
+
+      const found = await extractCandidates(
+        { blob: image.blob, width: image.width, height: image.height },
+        tab,
+        setProgress,
+      );
+
+      let names = metricNames;
+      if (names.length === 0) {
+        const loaded = await allMetrics(db);
+        setMetrics(loaded);
+        names = loaded.map((metric) => metric.name);
+      }
+
+      setCandidates(found);
+      setMapping(
+        Object.fromEntries(
+          found.map((candidate) => [
+            candidate.id,
+            bestMatchingMetric(candidate.label, names),
+          ]),
+        ),
+      );
+      setStatus('idle');
+      if (found.length === 0) setMessage('No values found');
+    } catch (error) {
+      setStatus('error');
+      setMessage(error instanceof Error ? error.message : 'Could not read that photo');
+    }
+  };
+
+  const save = async () => {
+    const timestamp = Date.now();
+    let saved = 0;
+
+    for (const candidate of candidates) {
+      const metric = mapping[candidate.id];
+      if (!metric) continue;
+
+      const { firedAlerts } = await saveReadingWithAlerts(db, {
+        metric,
+        value: candidate.value,
+        timestamp,
+        source: 'photo',
+        screenTab: tab,
+      });
+      for (const alert of firedAlerts) {
+        showAlertNotification(alert.rule.metric, alert.value, alert.rule);
+      }
+      saved += 1;
+    }
+
+    if (saved > 0) {
+      refresh();
+      onSaved?.();
+      reset();
+      setMessage(`Saved ${saved} reading${saved === 1 ? '' : 's'}`);
+    }
+  };
+
+  const canSave = candidates.some((candidate) => mapping[candidate.id]);
+
+  return (
+    <div className="page">
+      <h1>Scan Gauge</h1>
+
+      <div className="segmented" role="group" aria-label="Screen tab">
+        {TABS.map((value) => (
+          <button
+            key={value}
+            className={value === tab ? 'active' : ''}
+            onClick={() => setTab(value)}
+          >
+            Tab {value}
+          </button>
+        ))}
+      </div>
+
+      <label className="file-button" htmlFor="gauge-photo">
+        {status === 'ocr' ? 'Reading photo…' : 'Take or choose photo'}
+      </label>
+      <input
+        ref={inputRef}
+        id="gauge-photo"
+        className="visually-hidden"
+        type="file"
+        accept="image/*"
+        capture="environment"
+        aria-label="Gauge photo"
+        onChange={(event) => handleFile(event.target.files?.[0])}
+      />
+
+      {status === 'ocr' && (
+        <div className="progress" aria-label="OCR progress">
+          <div style={{ width: `${Math.round(progress * 100)}%` }} />
+        </div>
+      )}
+
+      {preview && (
+        <img className="preview" src={preview.previewUrl} alt="Gauge preview" />
+      )}
+
+      {message && <p className="muted">{message}</p>}
+
+      {candidates.length > 0 && (
+        <div className="list">
+          {candidates.map((candidate) => (
+            <div className="card candidate" key={candidate.id}>
+              <div>
+                <div className="value">{formatValue(candidate.value)}</div>
+                <div className="muted">{candidate.label || 'Unknown label'}</div>
+              </div>
+              <select
+                aria-label={`Metric for ${formatValue(candidate.value)}`}
+                value={mapping[candidate.id] ?? ''}
+                onChange={(event) =>
+                  setMapping((current) => ({
+                    ...current,
+                    [candidate.id]: event.target.value,
+                  }))
+                }
+              >
+                <option value="">Ignore</option>
+                {metrics.map((metric) => (
+                  <option key={metric.name} value={metric.name}>
+                    {metric.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+
+          <button className="primary" onClick={save} disabled={!canSave}>
+            Save Readings
+          </button>
+        </div>
+      )}
+
+      {status === 'error' && (
+        <button onClick={onManualEntry}>Enter manually</button>
+      )}
+
+      {status !== 'error' && candidates.length === 0 && (
+        <button onClick={onManualEntry}>Enter manually</button>
+      )}
+    </div>
+  );
+}

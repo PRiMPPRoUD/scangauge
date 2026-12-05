@@ -4,11 +4,20 @@ import type { AppSettings } from '../types';
 import { getSettings, updateSettings as writeSettings } from '../db/settings';
 import { AppContext } from './AppContext';
 
-export function AppProvider({ db, children }: { db: DB; children: ReactNode }) {
-  const [settings, setSettings] = useState<AppSettings | null>(null);
+export function AppProvider({
+  db,
+  children,
+  initialSettings,
+}: {
+  db: DB;
+  children: ReactNode;
+  initialSettings?: AppSettings;
+}) {
+  const [settings, setSettings] = useState<AppSettings | null>(initialSettings ?? null);
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
+    if (initialSettings) return;
     let cancelled = false;
     getSettings(db).then((loaded) => {
       if (!cancelled) setSettings(loaded);
@@ -16,7 +25,7 @@ export function AppProvider({ db, children }: { db: DB; children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [db]);
+  }, [db, initialSettings]);
 
   const updateSettings = async (patch: Partial<Omit<AppSettings, 'id'>>) => {
     const next = await writeSettings(db, patch);
