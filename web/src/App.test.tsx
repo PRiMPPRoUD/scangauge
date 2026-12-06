@@ -28,3 +28,14 @@ it('shows the dashboard and switches tabs', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
   expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
 });
+
+it('opens and closes the manual entry modal', async () => {
+  const db = await makeDb(true);
+  render(<App db={db} />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Manual Entry' }));
+  expect(await screen.findByRole('heading', { name: 'Manual Entry' })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('heading', { name: 'Manual Entry' })).toBeNull();
+});

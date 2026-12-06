@@ -38,14 +38,25 @@ function Shell() {
             onManualEntry={() => setShowManual(true)}
           />
         )}
-        {tab === 'scan' && <ScanView onSaved={() => setTab('dashboard')} />}
+        {tab === 'scan' && (
+          <ScanView
+            onSaved={() => setTab('dashboard')}
+            onManualEntry={() => setShowManual(true)}
+          />
+        )}
         {tab === 'charts' && <ChartsView />}
         {tab === 'settings' && <SettingsView />}
       </main>
 
       <TabBar tab={tab} onChange={setTab} />
 
-      {showManual && <ManualEntry onClose={() => setShowManual(false)} />}
+      {showManual && (
+        <div className="modal-overlay" onClick={() => setShowManual(false)}>
+          <div className="modal" onClick={(event) => event.stopPropagation()}>
+            <ManualEntry onClose={() => setShowManual(false)} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
