@@ -9,6 +9,7 @@ import { ChartsView } from './components/ChartsView';
 import { SettingsView } from './components/SettingsView';
 import { ManualEntry } from './components/ManualEntry';
 import { TabBar, type Tab } from './components/TabBar';
+import { AlertBanner } from './components/AlertBanner';
 
 export default function App({ db }: { db: DB }) {
   return (
@@ -29,6 +30,7 @@ function Shell() {
 
   return (
     <div className="app-shell">
+      <AlertBanner />
       <main>
         {tab === 'dashboard' && (
           <Dashboard

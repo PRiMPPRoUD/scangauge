@@ -1,5 +1,22 @@
 import type { AlertRule } from '../types';
 
+export interface InAppAlert {
+  metric: string;
+  value: number;
+  rule: AlertRule;
+}
+
+type AlertListener = (alert: InAppAlert) => void;
+const listeners = new Set<AlertListener>();
+
+/** Subscribe to alerts for the in-app banner. Returns an unsubscribe function. */
+export function subscribeToAlerts(listener: AlertListener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export async function requestNotificationPermission(): Promise<boolean> {
   if (typeof Notification === 'undefined') return false;
   if (Notification.permission === 'granted') return true;
@@ -22,6 +39,11 @@ export function showAlertNotification(
   value: number,
   rule: AlertRule,
 ): void {
+  const alert = { metric, value, rule };
+  for (const listener of listeners) {
+    listener(alert);
+  }
+
   if (typeof Notification === 'undefined') return;
   if (Notification.permission !== 'granted') return;
 
