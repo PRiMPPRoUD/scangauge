@@ -1,5 +1,5 @@
 import { createWorker, type Worker } from 'tesseract.js';
-import { detectGaugeRegion, filterWordsToRegion } from './gauge';
+import { detectGaugeRegion, filterWordsToRegion, layoutForTab } from './gauge';
 import { normalizeBox, wordsToCandidates } from './parse';
 import type { Box, OcrCandidate, OcrWord, ScreenTab } from '../types';
 
@@ -57,7 +57,12 @@ export async function scanGauge(
   onProgress?: (progress: number) => void,
 ): Promise<GaugeScan> {
   const words = await recognizeWords(input, onProgress);
-  const region = detectGaugeRegion(words, input.width, input.height);
+  const region = detectGaugeRegion(
+    words,
+    input.width,
+    input.height,
+    layoutForTab(screenTab),
+  );
 
   if (region) {
     const scoped = filterWordsToRegion(words, region);

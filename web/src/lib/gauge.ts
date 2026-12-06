@@ -1,11 +1,29 @@
-import type { Box, OcrWord } from '../types';
+import type { Box, OcrWord, ScreenTab } from '../types';
 import { parseNumber } from './parse';
+
+/**
+ * Shape of the gauge grid for a screen tab. The device is always three columns
+ * wide; tab 3 shows five readings (3 + 2), so it only needs two rows.
+ */
+export interface GaugeLayout {
+  columns: number;
+  rows: number;
+}
+
+/** How many readings each ScanGauge screen shows. */
+export const TAB_VALUE_COUNT: Record<ScreenTab, number> = { 1: 9, 2: 9, 3: 5 };
+
+export function layoutForTab(tab: ScreenTab): GaugeLayout {
+  return { columns: 3, rows: Math.ceil(TAB_VALUE_COUNT[tab] / 3) };
+}
+
+const DEFAULT_LAYOUT: GaugeLayout = { columns: 3, rows: 3 };
 
 /**
  * Auto-detect the ScanGauge display area from words produced by a whole-image
  * OCR pass. We look for a grid of numeric values (the readings) that each have
- * a text label sitting above them, then expand the grid to the 3-column layout
- * the gauge uses. Everything outside that box is ignored by the scan flow.
+ * a text label sitting above them, then expand the grid to the layout the gauge
+ * uses. Everything outside that box is ignored by the scan flow.
  *
  * All `words` coordinates are normalized 0..1; `width`/`height` are the source
  * pixel dimensions and are only used to reason about aspect ratios and text
@@ -15,6 +33,7 @@ export function detectGaugeRegion(
   words: OcrWord[],
   width: number,
   height: number,
+  layout: GaugeLayout = DEFAULT_LAYOUT,
 ): Box | null {
   if (width <= 0 || height <= 0) return null;
 
@@ -65,10 +84,10 @@ export function detectGaugeRegion(
 
   let { x0, y0, x1, y1 } = valuesBox;
 
-  // The gauge shows up to 3 columns. If OCR missed a column, grow toward the
+  // The gauge is three columns wide. If OCR missed a column, grow toward the
   // side nearest the image centre so the cropped region still covers it.
-  if (xCenters.length < 3) {
-    const need = 3 - xCenters.length;
+  if (xCenters.length < layout.columns) {
+    const need = layout.columns - xCenters.length;
     const midX = (x0 + x1) / 2;
     if (midX < width / 2) {
       x1 = Math.min(width, x1 + need * columnSpacing * 1.15);
@@ -80,8 +99,10 @@ export function detectGaugeRegion(
     }
   }
 
-  if (yCenters.length < 3) {
-    const need = 3 - yCenters.length;
+  // Tab 3 only has two rows (five readings); expanding it to three would pull
+  // in whatever sits below the display.
+  if (yCenters.length < layout.rows) {
+    const need = layout.rows - yCenters.length;
     const midY = (y0 + y1) / 2;
     if (midY < height / 2) {
       y1 = Math.min(height, y1 + need * rowSpacing * 1.1);

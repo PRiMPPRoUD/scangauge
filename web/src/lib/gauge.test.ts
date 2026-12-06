@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import samples from './__fixtures__/gauge-samples.json';
-import { detectGaugeRegion, filterWordsToRegion } from './gauge';
+import { TAB_VALUE_COUNT, detectGaugeRegion, filterWordsToRegion, layoutForTab } from './gauge';
 import type { OcrWord } from '../types';
 
 const sampleData = samples as Record<
@@ -158,6 +158,39 @@ describe('detectGaugeRegion on synthetic layouts', () => {
     // Only two real readings; if B1S1/B1S2 were counted as 11/12 there would
     // be enough for a grid, so null proves they are treated as labels.
     expect(detectGaugeRegion(words, 1200, 900)).toBeNull();
+  });
+});
+
+describe('tab layouts', () => {
+  it('expects 9 readings on tabs 1-2 and 5 on tab 3', () => {
+    expect(TAB_VALUE_COUNT).toEqual({ 1: 9, 2: 9, 3: 5 });
+    expect(layoutForTab(1)).toEqual({ columns: 3, rows: 3 });
+    expect(layoutForTab(2)).toEqual({ columns: 3, rows: 3 });
+    expect(layoutForTab(3)).toEqual({ columns: 3, rows: 2 });
+  });
+
+  it('does not grow a fully detected tab-3 grid down to a third row', () => {
+    const words: OcrWord[] = [];
+    const columns = [0.35, 0.5, 0.65];
+    let count = 0;
+    for (const x of columns) {
+      count += 1;
+      words.push(...makeCell(`Top ${count}`, `${count * 10}`, x, 0.4));
+    }
+    // Five readings total: 3 on top, 2 on the second row in the same columns.
+    for (const x of [0.35, 0.5]) {
+      count += 1;
+      words.push(...makeCell(`Bottom ${count}`, `${count * 10}`, x, 0.52));
+    }
+
+    const tab3 = detectGaugeRegion(words, 1200, 900, layoutForTab(3));
+    const tab1 = detectGaugeRegion(words, 1200, 900, layoutForTab(1));
+
+    expect(tab3).not.toBeNull();
+    expect(tab1).not.toBeNull();
+    if (!tab3 || !tab1) return;
+    expect(tab3.y1).toBeLessThan(tab1.y1);
+    expect(inside({ x: 0.9, y: 0.5 }, tab3)).toBe(false);
   });
 });
 
