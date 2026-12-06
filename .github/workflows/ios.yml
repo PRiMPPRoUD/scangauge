@@ -3,7 +3,17 @@ name: iOS Build & Test
 on:
   push:
     branches: [main]
+    paths:
+      - 'ScanGaugeApp/**'
+      - 'ScanGaugeAppTests/**'
+      - 'project.yml'
+      - 'codemagic.yaml'
   pull_request:
+    paths:
+      - 'ScanGaugeApp/**'
+      - 'ScanGaugeAppTests/**'
+      - 'project.yml'
+      - 'codemagic.yaml'
   workflow_dispatch:
 
 jobs:
