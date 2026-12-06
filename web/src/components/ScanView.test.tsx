@@ -51,3 +51,10 @@ it('shows a fallback when nothing is detected', async () => {
   expect(await screen.findByText('No values found')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Enter manually' })).toBeTruthy();
 });
+
+it('allows picking from the photo library instead of forcing the camera', async () => {
+  await renderWithApp(<ScanView />);
+  const input = screen.getByLabelText('Gauge photo');
+
+  expect(input.getAttribute('capture')).toBeNull();
+});

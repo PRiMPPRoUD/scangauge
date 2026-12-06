@@ -152,7 +152,6 @@ export function ScanView({
         className="visually-hidden"
         type="file"
         accept="image/*"
-        capture="environment"
         aria-label="Gauge photo"
         onChange={(event) => handleFile(event.target.files?.[0])}
       />
