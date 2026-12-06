@@ -4,10 +4,10 @@ import { allMetrics } from '../db/metrics';
 import { saveReadingWithAlerts } from '../lib/saveReading';
 import { showAlertNotification } from '../lib/notifications';
 import { downscaleImage, type DownscaledImage } from '../lib/image';
-import { extractCandidates } from '../lib/ocr';
+import { scanGauge } from '../lib/ocr';
 import { bestMatchingMetric } from '../lib/parse';
 import { formatValue } from '../lib/format';
-import type { MetricDef, OcrCandidate, ScreenTab } from '../types';
+import type { Box, MetricDef, OcrCandidate, ScreenTab } from '../types';
 
 const TABS: ScreenTab[] = [1, 2, 3];
 
@@ -24,6 +24,7 @@ export function ScanView({
   const [tab, setTab] = useState<ScreenTab>(initialTab);
   const [metrics, setMetrics] = useState<MetricDef[]>([]);
   const [preview, setPreview] = useState<DownscaledImage | null>(null);
+  const [region, setRegion] = useState<Box | null>(null);
   const [candidates, setCandidates] = useState<OcrCandidate[]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<'idle' | 'ocr' | 'error'>('idle');
@@ -47,6 +48,7 @@ export function ScanView({
     setCandidates([]);
     setMapping({});
     setPreview(null);
+    setRegion(null);
     setMessage('');
     setProgress(0);
     setStatus('idle');
@@ -61,16 +63,18 @@ export function ScanView({
     setMessage('');
     setCandidates([]);
     setMapping({});
+    setRegion(null);
 
     try {
       const image = await downscaleImage(file);
       setPreview(image);
 
-      const found = await extractCandidates(
+      const { candidates: found, region: detected } = await scanGauge(
         { blob: image.blob, width: image.width, height: image.height },
         tab,
         setProgress,
       );
+      setRegion(detected);
 
       let names = metricNames;
       if (names.length === 0) {
@@ -163,8 +167,25 @@ export function ScanView({
       )}
 
       {preview && (
-        <img className="preview" src={preview.previewUrl} alt="Gauge preview" />
+        <div className="preview-wrap">
+          <img className="preview" src={preview.previewUrl} alt="Gauge preview" />
+          {region && (
+            <div
+              className="gauge-region"
+              data-testid="gauge-region"
+              aria-hidden="true"
+              style={{
+                left: `${region.x0 * 100}%`,
+                top: `${region.y0 * 100}%`,
+                width: `${(region.x1 - region.x0) * 100}%`,
+                height: `${(region.y1 - region.y0) * 100}%`,
+              }}
+            />
+          )}
+        </div>
       )}
+
+      {region && <p className="muted">Reading only inside the detected gauge area.</p>}
 
       {message && <p className="muted">{message}</p>}
 

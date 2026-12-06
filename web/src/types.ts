@@ -44,6 +44,8 @@ export interface AppSettings {
 export interface OcrWord {
   text: string;
   box: Box;
+  /** Tesseract confidence 0..100. Optional for fixtures and tests. */
+  confidence?: number;
 }
 
 export interface OcrCandidate {

@@ -18,6 +18,7 @@ Package.resolved
 web/node_modules/
 web/dist/
 web/.vite/
+web/*.traineddata
 
 # Superpowers scratch
 .superpowers/

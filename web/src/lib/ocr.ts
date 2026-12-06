@@ -1,11 +1,18 @@
 import { createWorker, type Worker } from 'tesseract.js';
+import { detectGaugeRegion, filterWordsToRegion } from './gauge';
 import { normalizeBox, wordsToCandidates } from './parse';
-import type { OcrCandidate, OcrWord, ScreenTab } from '../types';
+import type { Box, OcrCandidate, OcrWord, ScreenTab } from '../types';
 
 export interface OcrInput {
   blob: Blob;
   width: number;
   height: number;
+}
+
+export interface GaugeScan {
+  candidates: OcrCandidate[];
+  /** Auto-detected gauge area, or null when the whole photo was scanned. */
+  region: Box | null;
 }
 
 let workerPromise: Promise<Worker> | null = null;
@@ -27,6 +34,7 @@ export async function recognizeWords(
   const { data } = await worker.recognize(input.blob);
   const words = (data.words ?? []).map((word) => ({
     text: word.text,
+    confidence: word.confidence,
     box: normalizeBox(
       {
         x0: word.bbox.x0,
@@ -43,13 +51,23 @@ export async function recognizeWords(
   return words;
 }
 
-export async function extractCandidates(
+export async function scanGauge(
   input: OcrInput,
   screenTab: ScreenTab,
   onProgress?: (progress: number) => void,
-): Promise<OcrCandidate[]> {
+): Promise<GaugeScan> {
   const words = await recognizeWords(input, onProgress);
-  return wordsToCandidates(words, screenTab);
+  const region = detectGaugeRegion(words, input.width, input.height);
+
+  if (region) {
+    const scoped = filterWordsToRegion(words, region);
+    const candidates = wordsToCandidates(scoped, screenTab);
+    if (candidates.length > 0) return { candidates, region };
+  }
+
+  // No reliable gauge area (or nothing survived the filter): scan everything,
+  // exactly like the old behaviour, so a hard photo still produces something.
+  return { candidates: wordsToCandidates(words, screenTab), region: null };
 }
 
 export async function terminateWorker(): Promise<void> {
