@@ -22,7 +22,15 @@ export function ChartsView() {
       if (cancelled) return;
       setReadings(loadedReadings);
       setMetrics(loadedMetrics);
-      setSelected((current) => current || loadedMetrics[0]?.name || '');
+      setSelected(
+        (current) =>
+          current ||
+          loadedMetrics.find((metric) =>
+            loadedReadings.some((reading) => reading.metric === metric.name),
+          )?.name ||
+          loadedMetrics[0]?.name ||
+          '',
+      );
     })();
     return () => {
       cancelled = true;

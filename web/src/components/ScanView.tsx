@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../state/AppContext';
-import { allMetrics } from '../db/metrics';
+import { allMetrics, TAB_METRICS } from '../db/metrics';
 import { saveReadingWithAlerts } from '../lib/saveReading';
 import { showAlertNotification } from '../lib/notifications';
 import { downscaleImage, type DownscaledImage } from '../lib/image';
@@ -42,7 +42,15 @@ export function ScanView({
     };
   }, [db]);
 
-  const metricNames = useMemo(() => metrics.map((metric) => metric.name), [metrics]);
+  const tabMetrics = useMemo(() => {
+    const allowed = new Set(TAB_METRICS[tab]);
+    return metrics.filter((metric) => allowed.has(metric.name));
+  }, [metrics, tab]);
+
+  const metricNames = useMemo(
+    () => tabMetrics.map((metric) => metric.name),
+    [tabMetrics],
+  );
 
   const reset = () => {
     setCandidates([]);
@@ -80,7 +88,10 @@ export function ScanView({
       if (names.length === 0) {
         const loaded = await allMetrics(db);
         setMetrics(loaded);
-        names = loaded.map((metric) => metric.name);
+        const allowed = new Set(TAB_METRICS[tab]);
+        names = loaded
+          .filter((metric) => allowed.has(metric.name))
+          .map((metric) => metric.name);
       }
 
       setCandidates(found);
@@ -208,7 +219,7 @@ export function ScanView({
                 }
               >
                 <option value="">Ignore</option>
-                {metrics.map((metric) => (
+                {tabMetrics.map((metric) => (
                   <option key={metric.name} value={metric.name}>
                     {metric.name}
                   </option>

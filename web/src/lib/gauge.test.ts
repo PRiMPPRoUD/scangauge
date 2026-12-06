@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import samples from './__fixtures__/gauge-samples.json';
 import { TAB_VALUE_COUNT, detectGaugeRegion, filterWordsToRegion, layoutForTab } from './gauge';
+import { wordsToCandidates } from './parse';
 import type { OcrWord } from '../types';
 
 const sampleData = samples as Record<
@@ -94,6 +95,36 @@ describe('detectGaugeRegion on real samples', () => {
       expect(area).toBeLessThan(0.75);
     });
   }
+
+  it('keeps labels above the top row so values are still named', () => {
+    const data = sampleData['6248'];
+    const region = detectGaugeRegion(data.words, data.width, data.height, layoutForTab(1));
+    expect(region).not.toBeNull();
+    if (!region) return;
+
+    const candidates = wordsToCandidates(filterWordsToRegion(data.words, region), 1);
+    expect(candidates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: 105, label: 'Coolant Temp' }),
+        expect.objectContaining({ value: 748, label: 'Engine RPM' }),
+      ]),
+    );
+  });
+
+  it('reads the Fuel Level row on tab 2', () => {
+    const data = sampleData['6249'];
+    const region = detectGaugeRegion(data.words, data.width, data.height, layoutForTab(2));
+    expect(region).not.toBeNull();
+    if (!region) return;
+
+    const candidates = wordsToCandidates(filterWordsToRegion(data.words, region), 2);
+    expect(candidates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: 11, label: 'Fuel Level' }),
+        expect.objectContaining({ value: 12.7, label: 'Battery Voltage' }),
+      ]),
+    );
+  });
 
   it('ignores numbers on the device body to the left of the gauge', () => {
     const data = sampleData['6248'];

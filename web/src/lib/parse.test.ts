@@ -35,10 +35,35 @@ describe('nearestLabel', () => {
     expect(nearestLabel(value, items)).toBe('Coolant Temp');
   });
 
-  it('returns null when the label is below the value (layout fallback)', () => {
+  it('ignores a non-Engine-Load label below the value', () => {
     const value = box(0.40, 0.50, 0.50, 0.55);
     const items = [{ text: 'Coolant Temp', box: box(0.38, 0.60, 0.54, 0.64) }];
     expect(nearestLabel(value, items)).toBeNull();
+  });
+
+  it('picks the Engine Load label below its value', () => {
+    const value = box(0.42, 0.50, 0.52, 0.55);
+    const items = [
+      { text: 'Speed', box: box(0.40, 0.30, 0.50, 0.34) },
+      { text: 'Engine Load', box: box(0.40, 0.57, 0.58, 0.61) },
+    ];
+    expect(nearestLabel(value, items)).toBe('Engine Load');
+  });
+
+  it('picks Engine or Load when Tesseract splits the label', () => {
+    const value = box(0.42, 0.50, 0.52, 0.55);
+    const items = [{ text: 'Load', box: box(0.40, 0.57, 0.48, 0.61) }];
+    expect(nearestLabel(value, items)).toBe('Load');
+  });
+
+  it('joins split words that belong to the same label line', () => {
+    const value = box(0.45, 0.50, 0.55, 0.55);
+    const items = [
+      { text: 'Manifold', box: box(0.38, 0.42, 0.46, 0.46) },
+      { text: 'Pruessure', box: box(0.465, 0.42, 0.55, 0.46) },
+      { text: 'Coolant', box: box(0.60, 0.42, 0.66, 0.46) },
+    ];
+    expect(nearestLabel(value, items)).toBe('Manifold Pruessure');
   });
 
   it('skips numeric labels', () => {
@@ -70,18 +95,47 @@ describe('wordsToCandidates', () => {
     expect(out[0]).toMatchObject({ label: 'Coolant Temp', value: 105, screenTab: 1 });
   });
 
+  it('does not treat sensor names like B1S1 as readings', () => {
+    const words = [
+      { text: 'Cat Temp B1S1', box: box(0.38, 0.42, 0.54, 0.46) },
+      { text: 'B1S1', box: box(0.44, 0.46, 0.50, 0.48) },
+      { text: '650', box: box(0.40, 0.50, 0.50, 0.55) },
+    ];
+    const out = wordsToCandidates(words, 2);
+    expect(out.map((candidate) => candidate.value)).toEqual([650]);
+  });
+
   it('returns an empty list for a blank photo', () => {
     expect(wordsToCandidates([], 2)).toEqual([]);
   });
 });
 
 describe('bestMatchingMetric', () => {
-  const names = ['Engine RPM', 'Coolant Temp', 'Fuel Rail Pres'];
+  const names = [
+    'Engine RPM',
+    'Coolant Temp',
+    'Fuel Rail Pres',
+    'Manifold Pressure',
+    'Fuel Level',
+    'Cat Temp B1S1',
+    'Cat Temp B1S2',
+    'A/F B1S1',
+    'Engine Load',
+  ];
+
   it('matches exact and partial labels', () => {
     expect(bestMatchingMetric('Coolant Temp', names)).toBe('Coolant Temp');
     expect(bestMatchingMetric('RPM', names)).toBe('Engine RPM');
     expect(bestMatchingMetric('', names)).toBe('');
     expect(bestMatchingMetric('Unknown', names)).toBe('');
+  });
+
+  it('matches the gauge spellings and OCR variants', () => {
+    expect(bestMatchingMetric('Feul Level', names)).toBe('Fuel Level');
+    expect(bestMatchingMetric('Manifold Pruessure', names)).toBe('Manifold Pressure');
+    expect(bestMatchingMetric('AF B1S1', names)).toBe('A/F B1S1');
+    expect(bestMatchingMetric('Cat Temp B1S2', names)).toBe('Cat Temp B1S2');
+    expect(bestMatchingMetric('Load', names)).toBe('Engine Load');
   });
 });
 

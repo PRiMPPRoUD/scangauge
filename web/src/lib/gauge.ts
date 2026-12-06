@@ -52,7 +52,7 @@ export function detectGaugeRegion(
   const groups = groupByGrid(candidates, scale);
   if (groups.length === 0) return null;
 
-  const labels = collectLabels(words);
+  const labels = collectLabels(words, width, height);
 
   const scored = groups
     .map((group) => {
@@ -177,7 +177,11 @@ function collectValues(words: OcrWord[], width: number, height: number): PixelVa
   return out;
 }
 
-function collectLabels(words: OcrWord[]): { box: Box }[] {
+function collectLabels(
+  words: OcrWord[],
+  width: number,
+  height: number,
+): { box: Box; text: string }[] {
   return words
     .filter(
       (word) =>
@@ -185,8 +189,8 @@ function collectLabels(words: OcrWord[]): { box: Box }[] {
         (word.confidence ?? 100) >= 40 &&
         word.text.trim().length >= 2,
     )
-    .map((word) => ({ box: word.box }))
-    .filter(({ box }) => boxHeight(box) >= 0.01);
+    .map((word) => ({ box: toPixels(word.box, width, height), text: word.text }))
+    .filter(({ box }) => boxHeight(box) >= 0.01 * height);
 }
 
 function groupByGrid(values: PixelValue[], scale: number): PixelValue[][] {
@@ -225,12 +229,25 @@ function groupByGrid(values: PixelValue[], scale: number): PixelValue[][] {
   return [...groups.values()].filter((group) => group.length >= 3);
 }
 
-function labelAbove(value: Box, labels: { box: Box }[], scale: number): boolean {
-  return labels.some(({ box }) => {
+function isEngineLoadLabel(text: string): boolean {
+  const compact = text.toLowerCase().replace(/[^a-z]/g, '');
+  return compact === 'engineload' || compact === 'engine' || compact === 'load';
+}
+
+function labelAbove(
+  value: Box,
+  labels: { box: Box; text: string }[],
+  scale: number,
+): boolean {
+  return labels.some(({ box, text }) => {
     const above = box.y1 <= value.y0 + 4;
+    const below =
+      isEngineLoadLabel(text) &&
+      box.y0 >= value.y1 - 4 &&
+      box.y0 - value.y1 < Math.max(2 * scale, 40);
     const overlapX = box.x1 > value.x0 && box.x0 < value.x1;
     const close = value.y0 - box.y1 < Math.max(3 * scale, 60);
-    return above && overlapX && close;
+    return overlapX && (above ? close : below);
   });
 }
 
