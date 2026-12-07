@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ScanView } from './ScanView';
 import { renderWithApp } from '../test/renderWithApp';
@@ -23,11 +23,17 @@ vi.mock('../lib/ocr', () => ({
   })),
 }));
 
-const candidate = (id: string, label: string, value: number): OcrCandidate => ({
+const candidate = (
+  id: string,
+  label: string,
+  value: number,
+  x = 0.4,
+  y = 0.5,
+): OcrCandidate => ({
   id,
   label,
   value,
-  bbox: { x0: 0.4, y0: 0.5, x1: 0.5, y1: 0.55 },
+  bbox: { x0: x - 0.03, y0: y - 0.02, x1: x + 0.03, y1: y + 0.02 },
   screenTab: 1,
 });
 
@@ -165,6 +171,117 @@ it('does not let a blank photo block the other readings', async () => {
     expect(screen.getByRole('button', { name: 'Save Readings' })).not.toBeDisabled();
   });
   expect(screen.getByText('No values found in this photo')).toBeTruthy();
+});
+
+it('lays the readings out in gauge order and leaves missed values empty', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [
+      candidate('a', 'Fuel Flow', 2.1, 0.8, 0.8),
+      candidate('b', 'Coolant Temp', 105, 0.8, 0.2),
+    ],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const grid = await screen.findByTestId('template-grid');
+  const cells = within(grid).getAllByTestId('template-cell');
+  expect(cells.map((cell) => cell.getAttribute('data-metric'))).toEqual([
+    'Boost Pressure',
+    'Manifold Pressure',
+    'Coolant Temp',
+    'Fuel Rail Pres',
+    'Ambient Temp',
+    'Barometric Pres',
+    'Engine RPM',
+    'Intake Temp',
+    'Fuel Flow',
+  ]);
+  expect(within(cells[2]).getByText('105')).toBeTruthy();
+  expect(within(cells[8]).getByText('2.1')).toBeTruthy();
+  expect(within(cells[0]).getByText('—')).toBeTruthy();
+});
+
+it('lets the user type a value into a cell the scan could not read', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Coolant Temp', 105, 0.8, 0.2)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  const { db } = await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const input = await screen.findByLabelText('Enter value for Fuel Flow');
+  fireEvent.change(input, { target: { value: '3.7' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
+
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    expect(readings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ metric: 'Coolant Temp', value: 105, screenTab: 1 }),
+        expect.objectContaining({ metric: 'Fuel Flow', value: 3.7, screenTab: 1 }),
+      ]),
+    );
+  });
+});
+
+it('shows the Engine Load number above its label like the device', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Engine Load', 33, 0.5, 0.5)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 2,
+  });
+
+  await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const grid = await screen.findByTestId('template-grid');
+  const cell = Array.from(
+    within(grid).getAllByTestId('template-cell'),
+  ).find((item) => item.getAttribute('data-metric') === 'Engine Load');
+  expect(cell?.firstElementChild?.className).toBe('template-value');
+});
+
+it('offers the template for manual entry when nothing could be read', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: null,
+  });
+  vi.mocked(candidatesForTab).mockReturnValueOnce({ candidates: [], region: null });
+
+  const { db } = await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  expect(await screen.findByText('No values found in this photo')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '2' }));
+
+  const input = await screen.findByLabelText('Enter value for Fuel Level');
+  fireEvent.change(input, { target: { value: '55' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
+
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    expect(readings).toEqual([
+      expect.objectContaining({ metric: 'Fuel Level', value: 55, screenTab: 2 }),
+    ]);
+  });
 });
 
 it('allows picking from the photo library instead of forcing the camera', async () => {

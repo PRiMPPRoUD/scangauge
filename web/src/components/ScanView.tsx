@@ -5,8 +5,9 @@ import { saveReadingWithAlerts } from '../lib/saveReading';
 import { showAlertNotification } from '../lib/notifications';
 import { downscaleImage, type DownscaledImage } from '../lib/image';
 import { scanGaugeAnyTab, candidatesForTab } from '../lib/ocr';
-import { bestMatchingMetric } from '../lib/parse';
+import { assignCandidates, buildTemplate } from '../lib/template';
 import { formatValue } from '../lib/format';
+import { parseNumber } from '../lib/parse';
 import type { Box, MetricDef, OcrCandidate, OcrWord, ScreenTab } from '../types';
 
 const MAX_PHOTOS = 3;
@@ -25,6 +26,7 @@ export interface PhotoState {
   candidates: OcrCandidate[];
   region: Box | null;
   mapping: Record<string, string>;
+  manual: Record<string, string>;
   message: string;
 }
 
@@ -43,18 +45,14 @@ function createPhoto(file: File): PhotoState {
     candidates: [],
     region: null,
     mapping: {},
+    manual: {},
     message: '',
   };
 }
 
 function mappingFor(candidates: OcrCandidate[], tab: ScreenTab | null): Record<string, string> {
   if (tab === null) return {};
-  return Object.fromEntries(
-    candidates.map((candidate) => [
-      candidate.id,
-      bestMatchingMetric(candidate.label, TAB_METRICS[tab]),
-    ]),
-  );
+  return assignCandidates(candidates, tab);
 }
 
 export function ScanView({
@@ -98,9 +96,13 @@ export function ScanView({
 
   const canSave = photos.length > 0
     && photos.every((photo) => photo.status !== 'ocr')
-    && photos.some((photo) => photo.status === 'done' && photo.candidates.length > 0)
     && photos.every((photo) => !photoBlocked(photo))
-    && photos.some((photo) => Object.values(photo.mapping).some((m) => m !== ''));
+    && photos.some((photo) =>
+      Object.values(photo.mapping).some((metric) => metric !== '')
+      || Object.values(photo.manual).some(
+        (value) => value.trim() !== '' && parseNumber(value) !== null,
+      ),
+    );
 
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
@@ -166,6 +168,7 @@ export function ScanView({
           region: applied.region,
           candidates: applied.candidates,
           mapping: mappingFor(applied.candidates, tab),
+          manual: {},
         };
       }),
     );
@@ -174,6 +177,16 @@ export function ScanView({
   const reset = () => {
     setPhotos([]);
     setMessage('');
+  };
+
+  const setManual = (photoId: string, metric: string, value: string) => {
+    setPhotos((current) =>
+      current.map((photo) =>
+        photo.id === photoId
+          ? { ...photo, manual: { ...photo.manual, [metric]: value } }
+          : photo,
+      ),
+    );
   };
 
   const metricOptionsFor = (photo: PhotoState) => {
@@ -213,43 +226,80 @@ export function ScanView({
       )}
       {photo.status === 'error' && <p className="error">{photo.message || 'Could not read that photo'}</p>}
       {photo.message && <p className="muted">{photo.message}</p>}
-      {photo.status === 'done' && photo.candidates.length > 0 && (
+      {photo.status === 'done' && photo.tab !== null && (
+        <div className="template-grid" data-testid="template-grid">
+          {buildTemplate(photo.candidates, photo.mapping, photo.tab).map((cell) => {
+            const candidate = cell.candidate;
+            const manual = photo.manual[cell.metric] ?? '';
+            const name = <div className="template-name">{cell.metric}</div>;
+            const value = (
+              <div className="template-value">
+                {candidate
+                  ? formatValue(candidate.value)
+                  : manual.trim() !== ''
+                    ? manual
+                    : '—'}
+              </div>
+            );
+            return (
+              <div
+                className="template-cell"
+                data-testid="template-cell"
+                data-metric={cell.metric}
+                key={cell.metric}
+              >
+                {cell.metric === 'Engine Load' ? [value, name] : [name, value]}
+                {candidate ? (
+                  <select
+                    aria-label={`Metric for ${formatValue(candidate.value)}`}
+                    value={photo.mapping[candidate.id] ?? ''}
+                    onChange={(event) =>
+                      setPhotos((current) =>
+                        current.map((p) => {
+                          if (p.id !== photo.id) return p;
+                          return {
+                            ...p,
+                            mapping: { ...p.mapping, [candidate.id]: event.target.value },
+                          };
+                        }),
+                      )
+                    }
+                  >
+                    <option value="">Ignore</option>
+                    {metricOptionsFor(photo).map((metric) => (
+                      <option key={metric.name} value={metric.name}>
+                        {metric.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    aria-label={`Enter value for ${cell.metric}`}
+                    type="number"
+                    inputMode="decimal"
+                    placeholder="Enter"
+                    value={manual}
+                    onChange={(event) => setManual(photo.id, cell.metric, event.target.value)}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {photo.status === 'done' && photo.candidates.length > 0 && photo.tab === null && (
         <div className="list">
           {photo.candidates.map((candidate) => (
             <div className="card candidate" key={candidate.id}>
-              <div>
-                <div className="value">{formatValue(candidate.value)}</div>
-                <div className="muted">{candidate.label || 'Unknown label'}</div>
-              </div>
-              <select
-                aria-label={`Metric for ${formatValue(candidate.value)}`}
-                value={photo.mapping[candidate.id] ?? ''}
-                onChange={(event) =>
-                  setPhotos((current) =>
-                    current.map((p) => {
-                      if (p.id !== photo.id) return p;
-                      return {
-                        ...p,
-                        mapping: { ...p.mapping, [candidate.id]: event.target.value },
-                      };
-                    }),
-                  )
-                }
-              >
-                <option value="">Ignore</option>
-                {metricOptionsFor(photo).map((metric) => (
-                  <option key={metric.name} value={metric.name}>
-                    {metric.name}
-                  </option>
-                ))}
-              </select>
+              <div className="value">{formatValue(candidate.value)}</div>
+              <div className="muted">{candidate.label || 'Unknown label'}</div>
             </div>
           ))}
         </div>
       )}
-      {photo.status === 'done' && photo.candidates.length > 0 && (
+      {photo.status === 'done' && (
         <div className="tab-picker">
-          {photo.autoTab === null && (
+          {photo.autoTab === null && photo.tab === null && (
             <p className="muted tab-question">Which tab is this photo?</p>
           )}
           <div className="tab-picker-buttons">
@@ -274,20 +324,34 @@ export function ScanView({
     let saved = 0;
     for (const photo of photos) {
       if (photo.status !== 'done' || photo.tab === null || photoBlocked(photo)) continue;
-      for (const candidate of photo.candidates) {
-        const metric = photo.mapping[candidate.id];
-        if (!metric) continue;
+      const saveValue = async (metric: string, value: number) => {
         const { firedAlerts } = await saveReadingWithAlerts(db, {
           metric,
-          value: candidate.value,
+          value,
           timestamp,
           source: 'photo',
-          screenTab: photo.tab,
+          screenTab: photo.tab as ScreenTab,
         });
         for (const alert of firedAlerts) {
           showAlertNotification(alert.rule.metric, alert.value, alert.rule);
         }
         saved += 1;
+      };
+
+      const assigned = new Set<string>();
+      for (const candidate of photo.candidates) {
+        const metric = photo.mapping[candidate.id];
+        if (!metric) continue;
+        assigned.add(metric);
+        await saveValue(metric, candidate.value);
+      }
+
+      for (const metric of tabMetrics[photo.tab]) {
+        if (assigned.has(metric)) continue;
+        const raw = photo.manual[metric]?.trim() ?? '';
+        const value = parseNumber(raw);
+        if (value === null) continue;
+        await saveValue(metric, value);
       }
     }
     if (saved > 0) {
