@@ -476,3 +476,68 @@ textarea {
   background: var(--accent);
   width: 20px;
 }
+
+/* Scan — multi-photo */
+
+.photo-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.photo-card {
+  margin-bottom: 0;
+}
+
+.photo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+
+.photo-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-status {
+  color: var(--muted);
+  flex: none;
+}
+
+.tab-picker {
+  margin-top: 10px;
+}
+
+.tab-question {
+  margin-bottom: 8px;
+}
+
+.tab-picker-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tab-picker-buttons .tab-label {
+  margin-right: 2px;
+}
+
+.tab-picker-buttons button {
+  min-width: 44px;
+  min-height: 38px;
+  padding: 6px 10px;
+}
+
+.tab-picker-buttons button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}

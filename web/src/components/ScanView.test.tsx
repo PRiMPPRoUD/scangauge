@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { ScanView } from './ScanView';
 import { renderWithApp } from '../test/renderWithApp';
 import { allReadings } from '../db/readings';
+import { scanGaugeAnyTab, candidatesForTab } from '../lib/ocr';
+import type { OcrCandidate } from '../types';
 
 vi.mock('../lib/image', () => ({
   downscaleImage: vi.fn(async () => ({
@@ -14,28 +16,93 @@ vi.mock('../lib/image', () => ({
 }));
 
 vi.mock('../lib/ocr', () => ({
-  scanGauge: vi.fn(async () => ({
-    candidates: [
-      {
-        id: 'c1',
-        label: 'Coolant Temp',
-        value: 105,
-        bbox: { x0: 0.4, y0: 0.5, x1: 0.5, y1: 0.55 },
-        screenTab: 1,
-      },
-    ],
-    region: { x0: 0.3, y0: 0.3, x1: 0.7, y1: 0.7 },
+  scanGaugeAnyTab: vi.fn(),
+  candidatesForTab: vi.fn(() => ({
+    candidates: [],
+    region: null,
   })),
 }));
 
-it('reads a photo, maps the value, and saves it', async () => {
-  const { db } = await renderWithApp(<ScanView />);
-  const file = new File(['x'], 'gauge.jpg', { type: 'image/jpeg' });
+const candidate = (id: string, label: string, value: number): OcrCandidate => ({
+  id,
+  label,
+  value,
+  bbox: { x0: 0.4, y0: 0.5, x1: 0.5, y1: 0.55 },
+  screenTab: 1,
+});
 
-  fireEvent.change(screen.getByLabelText('Gauge photo'), { target: { files: [file] } });
+function files(count: number): File[] {
+  return Array.from({ length: count }, (_, i) => new File(['x'], `gauge${i + 1}.jpg`, { type: 'image/jpeg' }));
+}
+
+const changeFiles = (count: number) => {
+  const input = screen.getByLabelText('Gauge photos');
+  const f = files(count);
+  fireEvent.change(input, { target: { files: f } });
+}
+
+it('reads three photos, detects each tab, and saves all readings', async () => {
+  let call = 0;
+  vi.mocked(scanGaugeAnyTab).mockImplementation(async (_input: unknown, _tabMetrics: unknown, _onProgress: unknown) => {
+    const results = [
+      { tab: 1 as const, candidates: [candidate('c1', 'Coolant Temp', 105)] },
+      { tab: 2 as const, candidates: [candidate('c2', 'Fuel Level', 60)] },
+      { tab: 3 as const, candidates: [candidate('c3', 'TFT', 40)] },
+    ];
+    const result = results[Math.min(call++, results.length - 1)];
+    return {
+      candidates: result.candidates,
+      region: null,
+      words: [],
+      width: 100,
+      height: 100,
+      tab: result.tab,
+    };
+  });
+
+  const { db } = await renderWithApp(<ScanView />);
+  changeFiles(3);
 
   expect(await screen.findByText('105')).toBeTruthy();
-  expect(screen.getByTestId('gauge-region')).toBeTruthy();
+  expect(await screen.findByText('60')).toBeTruthy();
+  expect(await screen.findByText('40')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
+
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    expect(readings).toHaveLength(3);
+    expect(readings.map((r) => r.metric).sort()).toEqual(['Coolant Temp', 'Fuel Level', 'TFT']);
+  });
+});
+
+it('asks which tab when detection fails, then saves with the chosen tab', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('c1', 'Coolant Temp', 105)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: null,
+  });
+  vi.mocked(candidatesForTab).mockResolvedValueOnce({
+    candidates: [candidate('c1', 'Coolant Temp', 105)],
+    region: null,
+  });
+
+  const { db } = await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  expect(await screen.findByText('105')).toBeTruthy();
+  const saveButton = screen.getByRole('button', { name: 'Save Readings' });
+  expect(saveButton).toBeDisabled();
+
+  fireEvent.click(screen.getAllByRole('button', { name: '1' })[0]);
+
+  await waitFor(async () => {
+    expect(screen.getByRole('button', { name: 'Save Readings' })).not.toBeDisabled();
+  });
+
   fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
 
   await waitFor(async () => {
@@ -45,24 +112,64 @@ it('reads a photo, maps the value, and saves it', async () => {
   });
 });
 
-it('shows a fallback when nothing is detected', async () => {
-  vi.mocked((await import('../lib/ocr')).scanGauge).mockResolvedValueOnce({
-    candidates: [],
+it('blocks saving when two photos share a tab, then allows it after reassignment', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValue({
+    candidates: [candidate('c1', 'Coolant Temp', 105)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+  vi.mocked(candidatesForTab).mockReturnValue({
+    candidates: [candidate('c1', 'Coolant Temp', 105)],
     region: null,
   });
+
   await renderWithApp(<ScanView />);
-  const file = new File(['x'], 'blank.jpg', { type: 'image/jpeg' });
+  changeFiles(2);
 
-  fireEvent.change(screen.getByLabelText('Gauge photo'), { target: { files: [file] } });
+  await waitFor(() => {
+    expect(screen.getAllByText('105').length).toBe(2);
+  });
+  expect(screen.getByRole('button', { name: 'Save Readings' })).toBeDisabled();
 
-  expect(await screen.findByText('No values found')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Enter manually' })).toBeTruthy();
-  expect(screen.queryByTestId('gauge-region')).toBeNull();
+  fireEvent.click(screen.getAllByRole('button', { name: '2' })[1]);
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Save Readings' })).not.toBeDisabled();
+  });
+});
+
+it('does not let a blank photo block the other readings', async () => {
+  let call = 0;
+  vi.mocked(scanGaugeAnyTab).mockImplementation(async () => {
+    call += 1;
+    if (call === 1) {
+      return { candidates: [], region: null, words: [], width: 100, height: 100, tab: null };
+    }
+    return {
+      candidates: [candidate('c2', 'Speed', 60)],
+      region: null,
+      words: [],
+      width: 100,
+      height: 100,
+      tab: 2,
+    };
+  });
+
+  await renderWithApp(<ScanView />);
+  changeFiles(2);
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Save Readings' })).not.toBeDisabled();
+  });
+  expect(screen.getByText('No values found in this photo')).toBeTruthy();
 });
 
 it('allows picking from the photo library instead of forcing the camera', async () => {
   await renderWithApp(<ScanView />);
-  const input = screen.getByLabelText('Gauge photo');
-
+  const input = screen.getByLabelText('Gauge photos');
+  expect(input.getAttribute('multiple')).not.toBeNull();
   expect(input.getAttribute('capture')).toBeNull();
 });

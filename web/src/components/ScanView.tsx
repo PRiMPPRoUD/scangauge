@@ -4,31 +4,69 @@ import { allMetrics, TAB_METRICS } from '../db/metrics';
 import { saveReadingWithAlerts } from '../lib/saveReading';
 import { showAlertNotification } from '../lib/notifications';
 import { downscaleImage, type DownscaledImage } from '../lib/image';
-import { scanGauge } from '../lib/ocr';
+import { scanGaugeAnyTab, candidatesForTab } from '../lib/ocr';
 import { bestMatchingMetric } from '../lib/parse';
 import { formatValue } from '../lib/format';
-import type { Box, MetricDef, OcrCandidate, ScreenTab } from '../types';
+import type { Box, MetricDef, OcrCandidate, OcrWord, ScreenTab } from '../types';
 
-const TABS: ScreenTab[] = [1, 2, 3];
+const MAX_PHOTOS = 3;
+
+export interface PhotoState {
+  id: string;
+  fileName: string;
+  status: 'ocr' | 'done' | 'error';
+  progress: number;
+  preview: DownscaledImage | null;
+  words: OcrWord[];
+  width: number;
+  height: number;
+  autoTab: ScreenTab | null;
+  tab: ScreenTab | null;
+  candidates: OcrCandidate[];
+  region: Box | null;
+  mapping: Record<string, string>;
+  message: string;
+}
+
+function createPhoto(file: File): PhotoState {
+  return {
+    id: crypto.randomUUID(),
+    fileName: file.name,
+    status: 'ocr',
+    progress: 0,
+    preview: null,
+    words: [],
+    width: 0,
+    height: 0,
+    autoTab: null,
+    tab: null,
+    candidates: [],
+    region: null,
+    mapping: {},
+    message: '',
+  };
+}
+
+function mappingFor(candidates: OcrCandidate[], tab: ScreenTab | null): Record<string, string> {
+  if (tab === null) return {};
+  return Object.fromEntries(
+    candidates.map((candidate) => [
+      candidate.id,
+      bestMatchingMetric(candidate.label, TAB_METRICS[tab]),
+    ]),
+  );
+}
 
 export function ScanView({
-  initialTab = 1,
   onSaved,
   onManualEntry,
 }: {
-  initialTab?: ScreenTab;
   onSaved?: () => void;
   onManualEntry?: () => void;
 }) {
   const { db, refresh } = useApp();
-  const [tab, setTab] = useState<ScreenTab>(initialTab);
   const [metrics, setMetrics] = useState<MetricDef[]>([]);
-  const [preview, setPreview] = useState<DownscaledImage | null>(null);
-  const [region, setRegion] = useState<Box | null>(null);
-  const [candidates, setCandidates] = useState<OcrCandidate[]>([]);
-  const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [status, setStatus] = useState<'idle' | 'ocr' | 'error'>('idle');
-  const [progress, setProgress] = useState(0);
+  const [photos, setPhotos] = useState<PhotoState[]>([]);
   const [message, setMessage] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -42,96 +80,216 @@ export function ScanView({
     };
   }, [db]);
 
-  const tabMetrics = useMemo(() => {
-    const allowed = new Set(TAB_METRICS[tab]);
-    return metrics.filter((metric) => allowed.has(metric.name));
-  }, [metrics, tab]);
+  const tabMetrics = useMemo(() => TAB_METRICS, []);
 
-  const metricNames = useMemo(
-    () => tabMetrics.map((metric) => metric.name),
-    [tabMetrics],
-  );
+  const duplicateTabs = useMemo(() => {
+    const counts: Record<ScreenTab, number> = { 1: 0, 2: 0, 3: 0 };
+    for (const photo of photos) {
+      if (photo.status === 'done' && photo.tab !== null) counts[photo.tab] += 1;
+    }
+    return new Set<ScreenTab>(([1, 2, 3] as ScreenTab[]).filter((tab) => counts[tab] > 1));
+  }, [photos]);
 
-  const reset = () => {
-    setCandidates([]);
-    setMapping({});
-    setPreview(null);
-    setRegion(null);
-    setMessage('');
-    setProgress(0);
-    setStatus('idle');
-    if (inputRef.current) inputRef.current.value = '';
+  const photoBlocked = (photo: PhotoState) => {
+    if (photo.status !== 'done' || photo.candidates.length === 0) return false;
+    if (photo.tab === null) return true;
+    return duplicateTabs.has(photo.tab);
   };
 
-  const handleFile = async (file: File | undefined) => {
-    if (!file) return;
+  const canSave = photos.length > 0
+    && photos.every((photo) => photo.status !== 'ocr')
+    && photos.some((photo) => photo.status === 'done' && photo.candidates.length > 0)
+    && photos.every((photo) => !photoBlocked(photo))
+    && photos.some((photo) => Object.values(photo.mapping).some((m) => m !== ''));
 
-    setStatus('ocr');
-    setProgress(0);
+  const handleFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    const initial = files.slice(0, MAX_PHOTOS).map(createPhoto);
+    setPhotos(initial);
     setMessage('');
-    setCandidates([]);
-    setMapping({});
-    setRegion(null);
-
-    try {
-      const image = await downscaleImage(file);
-      setPreview(image);
-
-      const { candidates: found, region: detected } = await scanGauge(
-        { blob: image.blob, width: image.width, height: image.height },
-        tab,
-        setProgress,
-      );
-      setRegion(detected);
-
-      let names = metricNames;
-      if (names.length === 0) {
-        const loaded = await allMetrics(db);
-        setMetrics(loaded);
-        const allowed = new Set(TAB_METRICS[tab]);
-        names = loaded
-          .filter((metric) => allowed.has(metric.name))
-          .map((metric) => metric.name);
+    for (let i = 0; i < initial.length; i++) {
+      const file = files[i];
+      const id = initial[i].id;
+      try {
+        const image = await downscaleImage(file);
+        setPhotos((current) =>
+          current.map((p) => (p.id === id ? { ...p, preview: image } : p)),
+        );
+        const result = await scanGaugeAnyTab(
+          { blob: image.blob, width: image.width, height: image.height },
+          tabMetrics,
+          (progress) => setPhotos((current) =>
+            current.map((p) => (p.id === id ? { ...p, progress } : p)),
+          ),
+        );
+        setPhotos((current) =>
+          current.map((p) => {
+            if (p.id !== id) return p;
+            return {
+              ...p,
+              status: 'done',
+              progress: 1,
+              words: result.words,
+              width: result.width,
+              height: result.height,
+              autoTab: result.tab,
+              tab: result.tab,
+              candidates: result.candidates,
+              region: result.region,
+              mapping: mappingFor(result.candidates, result.tab),
+              message: result.candidates.length === 0 ? 'No values found in this photo' : '',
+            };
+          }),
+        );
+      } catch (error) {
+        setPhotos((current) =>
+          current.map((p) => (p.id === id ? {
+            ...p,
+            status: 'error',
+            message: error instanceof Error ? error.message : 'Could not read that photo',
+          } : p)),
+        );
       }
-
-      setCandidates(found);
-      setMapping(
-        Object.fromEntries(
-          found.map((candidate) => [
-            candidate.id,
-            bestMatchingMetric(candidate.label, names),
-          ]),
-        ),
-      );
-      setStatus('idle');
-      if (found.length === 0) setMessage('No values found');
-    } catch (error) {
-      setStatus('error');
-      setMessage(error instanceof Error ? error.message : 'Could not read that photo');
     }
   };
+
+  const assignTab = (photoId: string, tab: ScreenTab) => {
+    setPhotos((current) =>
+      current.map((p) => {
+        if (p.id !== photoId) return p;
+        const applied = p.words.length > 0
+          ? candidatesForTab(p.words, p.width, p.height, tab)
+          : { candidates: p.candidates, region: p.region };
+        return {
+          ...p,
+          tab,
+          region: applied.region,
+          candidates: applied.candidates,
+          mapping: mappingFor(applied.candidates, tab),
+        };
+      }),
+    );
+  };
+
+  const reset = () => {
+    setPhotos([]);
+    setMessage('');
+  };
+
+  const metricOptionsFor = (photo: PhotoState) => {
+    const tab = photo.tab ?? photo.autoTab ?? 1;
+    const allowed = new Set(tabMetrics[tab]);
+    return metrics.filter((metric) => allowed.has(metric.name));
+  };
+
+  const renderPhoto = (photo: PhotoState) => (
+    <div className="card photo-card" key={photo.id}>
+      <div className="photo-head">
+        <span>{photo.fileName}</span>
+        <span className="photo-status">{photo.status === 'ocr' ? 'Reading…' : photo.status === 'done' ? 'Done' : 'Error'}</span>
+      </div>
+      {photo.status === 'ocr' && (
+        <div className="progress" aria-label="OCR progress">
+          <div style={{ width: `${Math.round(photo.progress * 100)}%` }} />
+        </div>
+      )}
+      {photo.preview && (
+        <div className="preview-wrap">
+          <img className="preview" src={photo.preview.previewUrl} alt={photo.fileName} />
+          {photo.region && (
+            <div
+              className="gauge-region"
+              data-testid="gauge-region"
+              aria-hidden="true"
+              style={{
+                left: `${photo.region.x0 * 100}%`,
+                top: `${photo.region.y0 * 100}%`,
+                width: `${(photo.region.x1 - photo.region.x0) * 100}%`,
+                height: `${(photo.region.y1 - photo.region.y0) * 100}%`,
+              }}
+            />
+          )}
+        </div>
+      )}
+      {photo.status === 'error' && <p className="error">{photo.message || 'Could not read that photo'}</p>}
+      {photo.message && <p className="muted">{photo.message}</p>}
+      {photo.status === 'done' && photo.candidates.length > 0 && (
+        <div className="list">
+          {photo.candidates.map((candidate) => (
+            <div className="card candidate" key={candidate.id}>
+              <div>
+                <div className="value">{formatValue(candidate.value)}</div>
+                <div className="muted">{candidate.label || 'Unknown label'}</div>
+              </div>
+              <select
+                aria-label={`Metric for ${formatValue(candidate.value)}`}
+                value={photo.mapping[candidate.id] ?? ''}
+                onChange={(event) =>
+                  setPhotos((current) =>
+                    current.map((p) => {
+                      if (p.id !== photo.id) return p;
+                      return {
+                        ...p,
+                        mapping: { ...p.mapping, [candidate.id]: event.target.value },
+                      };
+                    }),
+                  )
+                }
+              >
+                <option value="">Ignore</option>
+                {metricOptionsFor(photo).map((metric) => (
+                  <option key={metric.name} value={metric.name}>
+                    {metric.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </div>
+      )}
+      {photo.status === 'done' && photo.candidates.length > 0 && (
+        <div className="tab-picker">
+          {photo.autoTab === null && (
+            <p className="muted tab-question">Which tab is this photo?</p>
+          )}
+          <div className="tab-picker-buttons">
+            <span className="muted tab-label">Tab:</span>
+            {[1, 2, 3].map((tabValue) => (
+              <button
+                key={tabValue}
+                className={photo.tab === tabValue ? 'active' : ''}
+                onClick={() => assignTab(photo.id, tabValue as ScreenTab)}
+              >
+                {tabValue}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   const save = async () => {
     const timestamp = Date.now();
     let saved = 0;
-
-    for (const candidate of candidates) {
-      const metric = mapping[candidate.id];
-      if (!metric) continue;
-
-      const { firedAlerts } = await saveReadingWithAlerts(db, {
-        metric,
-        value: candidate.value,
-        timestamp,
-        source: 'photo',
-        screenTab: tab,
-      });
-      for (const alert of firedAlerts) {
-        showAlertNotification(alert.rule.metric, alert.value, alert.rule);
+    for (const photo of photos) {
+      if (photo.status !== 'done' || photo.tab === null || photoBlocked(photo)) continue;
+      for (const candidate of photo.candidates) {
+        const metric = photo.mapping[candidate.id];
+        if (!metric) continue;
+        const { firedAlerts } = await saveReadingWithAlerts(db, {
+          metric,
+          value: candidate.value,
+          timestamp,
+          source: 'photo',
+          screenTab: photo.tab,
+        });
+        for (const alert of firedAlerts) {
+          showAlertNotification(alert.rule.metric, alert.value, alert.rule);
+        }
+        saved += 1;
       }
-      saved += 1;
     }
-
     if (saved > 0) {
       refresh();
       onSaved?.();
@@ -140,107 +298,48 @@ export function ScanView({
     }
   };
 
-  const canSave = candidates.some((candidate) => mapping[candidate.id]);
-
   return (
     <div className="page">
       <h1>Scan Gauge</h1>
 
-      <div className="segmented" role="group" aria-label="Screen tab">
-        {TABS.map((value) => (
-          <button
-            key={value}
-            className={value === tab ? 'active' : ''}
-            onClick={() => setTab(value)}
-          >
-            Tab {value}
-          </button>
-        ))}
-      </div>
-
-      <label className="file-button" htmlFor="gauge-photo">
-        {status === 'ocr' ? 'Reading photo…' : 'Take or choose photo'}
+      <label className="file-button" htmlFor="gauge-photos">
+        {photos.some((photo) => photo.status === 'ocr')
+          ? 'Reading photos…'
+          : photos.length > 0
+            ? 'Choose different photos'
+            : 'Take or choose photos (up to 3)'}
       </label>
       <input
         ref={inputRef}
-        id="gauge-photo"
+        id="gauge-photos"
         className="visually-hidden"
         type="file"
         accept="image/*"
-        aria-label="Gauge photo"
-        onChange={(event) => handleFile(event.target.files?.[0])}
+        multiple
+        aria-label="Gauge photos"
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          void handleFiles(files);
+          event.target.value = '';
+        }}
       />
 
-      {status === 'ocr' && (
-        <div className="progress" aria-label="OCR progress">
-          <div style={{ width: `${Math.round(progress * 100)}%` }} />
+      {photos.length > 0 && (
+        <div className="photo-grid">
+          {photos.map(renderPhoto)}
         </div>
       )}
 
-      {preview && (
-        <div className="preview-wrap">
-          <img className="preview" src={preview.previewUrl} alt="Gauge preview" />
-          {region && (
-            <div
-              className="gauge-region"
-              data-testid="gauge-region"
-              aria-hidden="true"
-              style={{
-                left: `${region.x0 * 100}%`,
-                top: `${region.y0 * 100}%`,
-                width: `${(region.x1 - region.x0) * 100}%`,
-                height: `${(region.y1 - region.y0) * 100}%`,
-              }}
-            />
-          )}
-        </div>
+      <button className="primary" onClick={save} disabled={!canSave}>
+        Save Readings
+      </button>
+      {photos.length > 0 && (
+        <button className="error" onClick={reset}>
+          Reset
+        </button>
       )}
-
-      {region && <p className="muted">Reading only inside the detected gauge area.</p>}
-
       {message && <p className="muted">{message}</p>}
-
-      {candidates.length > 0 && (
-        <div className="list">
-          {candidates.map((candidate) => (
-            <div className="card candidate" key={candidate.id}>
-              <div>
-                <div className="value">{formatValue(candidate.value)}</div>
-                <div className="muted">{candidate.label || 'Unknown label'}</div>
-              </div>
-              <select
-                aria-label={`Metric for ${formatValue(candidate.value)}`}
-                value={mapping[candidate.id] ?? ''}
-                onChange={(event) =>
-                  setMapping((current) => ({
-                    ...current,
-                    [candidate.id]: event.target.value,
-                  }))
-                }
-              >
-                <option value="">Ignore</option>
-                {tabMetrics.map((metric) => (
-                  <option key={metric.name} value={metric.name}>
-                    {metric.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ))}
-
-          <button className="primary" onClick={save} disabled={!canSave}>
-            Save Readings
-          </button>
-        </div>
-      )}
-
-      {status === 'error' && (
-        <button onClick={onManualEntry}>Enter manually</button>
-      )}
-
-      {status !== 'error' && candidates.length === 0 && (
-        <button onClick={onManualEntry}>Enter manually</button>
-      )}
+      <button onClick={onManualEntry}>Enter manually</button>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { createWorker, type Worker } from 'tesseract.js';
 import { detectGaugeRegion, filterWordsToRegion, layoutForTab } from './gauge';
+import { scoreTabs } from './tabDetection';
 import { normalizeBox, wordsToCandidates } from './parse';
 import type { Box, OcrCandidate, OcrWord, ScreenTab } from '../types';
 
@@ -73,6 +74,61 @@ export async function scanGauge(
   // No reliable gauge area (or nothing survived the filter): scan everything,
   // exactly like the old behaviour, so a hard photo still produces something.
   return { candidates: wordsToCandidates(words, screenTab), region: null };
+}
+
+export type TabMetrics = Record<ScreenTab, string[]>;
+
+/**
+ * Extract readings for a fixed tab: detect the gauge area using that tab's
+ * layout and keep only the words inside it.
+ */
+export function candidatesForTab(
+  words: OcrWord[],
+  width: number,
+  height: number,
+  tab: ScreenTab,
+): GaugeScan {
+  const region = detectGaugeRegion(words, width, height, layoutForTab(tab));
+  if (region) {
+    const scoped = filterWordsToRegion(words, region);
+    const candidates = wordsToCandidates(scoped, tab);
+    if (candidates.length > 0) return { candidates, region };
+  }
+  return { candidates: wordsToCandidates(words, tab), region: null };
+}
+
+export interface AnyTabScan extends GaugeScan {
+  words: OcrWord[];
+  width: number;
+  height: number;
+  tab: ScreenTab | null;
+}
+
+/**
+ * OCR a photo, guess which tab it belongs to, then extract readings with the
+ * region layout of that tab. `tabMetrics` is the per-tab metric name lists.
+ */
+export async function scanGaugeAnyTab(
+  input: OcrInput,
+  tabMetrics: TabMetrics,
+  onProgress?: (progress: number) => void,
+): Promise<AnyTabScan> {
+  const words = await recognizeWords(input, onProgress);
+
+  // Probe with the tab 1 layout so shared readings are found even if the
+  // right tab never gets guessed.
+  const probe = candidatesForTab(words, input.width, input.height, 1);
+  const { tab } = scoreTabs(probe.candidates, tabMetrics);
+
+  if (tab === null) {
+    return { candidates: probe.candidates, region: probe.region, words, width: input.width, height: input.height, tab: null };
+  }
+
+  const applied = candidatesForTab(words, input.width, input.height, tab);
+  if (applied.candidates.length === 0) {
+    return { candidates: probe.candidates, region: probe.region, words, width: input.width, height: input.height, tab };
+  }
+  return { candidates: applied.candidates, region: applied.region, words, width: input.width, height: input.height, tab };
 }
 
 export async function terminateWorker(): Promise<void> {
