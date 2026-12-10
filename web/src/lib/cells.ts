@@ -434,7 +434,22 @@ export function applyCellReads(
     const fallback = selection.fallbacks.get(cell.metric);
     // A hesitant close-up that disagrees with a full-display reading is more
     // likely to have caught a neighbouring glyph than to have found the truth.
-    if (read && !(fallback && read.confidence < 50 && read.value !== fallback.value)) {
+    // Overriding a fallback therefore needs either agreement between close-up
+    // variants, or a sign-only difference (the classic recovered minus sign).
+    const votes = read
+      ? corrected.filter((candidate) => candidate.value === read.value).length
+      : 0;
+    const mayOverrideFallback =
+      !fallback ||
+      !read ||
+      read.value === fallback.value ||
+      read.value === -fallback.value ||
+      votes >= 2;
+    if (
+      read &&
+      mayOverrideFallback &&
+      !(fallback && read.confidence < 50 && read.value !== fallback.value)
+    ) {
       values.set(cell.metric, read);
       continue;
     }

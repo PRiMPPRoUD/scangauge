@@ -217,17 +217,35 @@ async function readGaugeCells(
       x1: Math.min(1, anchorCx + cropWidth / 2),
       y1: Math.min(1, anchorCy + cropHeight / 2),
     };
+    // A wide crop can split one glyph into two ("27" read as "217" at high
+    // confidence), so when a pass actually saw narrow glyphs, also read a
+    // tight crop hugging them and let the votes compete.
+    const cropBoxes: Box[] = [cropBox];
+    const anchorWidth = anchor.x1 - anchor.x0;
+    const anchorHeight = anchor.y1 - anchor.y0;
+    if (selection.fallbackBoxes.has(cell.metric) && anchorWidth <= 0.045) {
+      const tightWidth = Math.min(0.13, Math.max(0.045, anchorWidth * 1.9));
+      const tightHeight = Math.min(0.09, Math.max(0.05, anchorHeight * 1.9));
+      cropBoxes.push({
+        x0: Math.max(0, anchorCx - tightWidth / 2),
+        y0: Math.max(0, anchorCy - tightHeight / 2),
+        x1: Math.min(1, anchorCx + tightWidth / 2),
+        y1: Math.min(1, anchorCy + tightHeight / 2),
+      });
+    }
     const cellReads: CellRead[] = [];
-    for (const fraction of CELL_FRACTIONS) {
-      const crop = await enhanceCellCrop(input.blob, cropBox, fraction);
-      if (!crop) continue;
-      const { text, confidence } = await recognizeLine(crop);
-      const value = parseCellText(text);
-      if (value !== null) {
-        cellReads.push({
-          value: correctValueForMetric(cell.metric, value),
-          confidence,
-        });
+    for (const box of cropBoxes) {
+      for (const fraction of CELL_FRACTIONS) {
+        const crop = await enhanceCellCrop(input.blob, box, fraction);
+        if (!crop) continue;
+        const { text, confidence } = await recognizeLine(crop);
+        const value = parseCellText(text);
+        if (value !== null) {
+          cellReads.push({
+            value: correctValueForMetric(cell.metric, value),
+            confidence,
+          });
+        }
       }
     }
     if (cellReads.length > 0) reads.set(cell.metric, cellReads);
