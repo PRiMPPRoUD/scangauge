@@ -576,6 +576,9 @@ textarea {
 }
 
 .template-value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
   font-size: 20px;
   font-weight: 700;
@@ -583,6 +586,7 @@ textarea {
 }
 
 .template-value input {
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
   margin: 0;
@@ -595,7 +599,26 @@ textarea {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
-  -moz-appearance: textfield;
+}
+
+.sign-toggle {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.sign-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 .template-value input:hover {
@@ -612,10 +635,4 @@ textarea {
 .template-value input::placeholder {
   color: var(--muted);
   font-weight: 500;
-}
-
-.template-value input::-webkit-outer-spin-button,
-.template-value input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
 }

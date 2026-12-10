@@ -27,6 +27,7 @@ export interface PhotoState {
   region: Box | null;
   mapping: Record<string, string>;
   manual: Record<string, string>;
+  draft: Record<string, { value: string; dirty: boolean }>;
   message: string;
 }
 
@@ -46,6 +47,7 @@ function createPhoto(file: File): PhotoState {
     region: null,
     mapping: {},
     manual: {},
+    draft: {},
     message: '',
   };
 }
@@ -119,6 +121,13 @@ export function ScanView({
     const values = new Map<string, number>();
     if (photo.tab === null) return values;
     for (const cell of buildTemplate(photo.candidates, photo.mapping, photo.tab)) {
+      const draft = photo.draft[cell.metric];
+      if (draft?.dirty) {
+        if (draft.value.trim() === '') continue;
+        const parsed = parseNumber(draft.value);
+        if (parsed !== null) values.set(cell.metric, parsed);
+        continue;
+      }
       const edited = photo.manual[cell.metric];
       if (edited !== undefined) {
         if (edited.trim() === '') continue;
@@ -206,6 +215,7 @@ export function ScanView({
           candidates: applied.candidates,
           mapping: mappingFor(applied.candidates, tab, p.words),
           manual: {},
+          draft: {},
         };
       }),
     );
@@ -216,13 +226,62 @@ export function ScanView({
     setMessage('');
   };
 
-  const setManual = (photoId: string, metric: string, value: string) => {
+  const startEditing = (photoId: string, metric: string) => {
     setPhotos((current) =>
-      current.map((photo) =>
-        photo.id === photoId
-          ? { ...photo, manual: { ...photo.manual, [metric]: value } }
-          : photo,
-      ),
+      current.map((photo) => {
+        if (photo.id !== photoId) return photo;
+        if (photo.draft[metric] !== undefined) return photo;
+        return {
+          ...photo,
+          draft: { ...photo.draft, [metric]: { value: '', dirty: false } },
+        };
+      }),
+    );
+  };
+
+  const setDraft = (photoId: string, metric: string, value: string) => {
+    setPhotos((current) =>
+      current.map((photo) => {
+        if (photo.id !== photoId) return photo;
+        return {
+          ...photo,
+          draft: { ...photo.draft, [metric]: { value, dirty: true } },
+        };
+      }),
+    );
+  };
+
+  const commitDraft = (photoId: string, metric: string) => {
+    setPhotos((current) =>
+      current.map((photo) => {
+        if (photo.id !== photoId) return photo;
+        const draft = photo.draft[metric];
+        if (draft === undefined) return photo;
+        const nextDraft = { ...photo.draft };
+        delete nextDraft[metric];
+        if (!draft.dirty) return { ...photo, draft: nextDraft };
+        return {
+          ...photo,
+          draft: nextDraft,
+          manual: { ...photo.manual, [metric]: draft.value },
+        };
+      }),
+    );
+  };
+
+  const toggleSign = (photoId: string, metric: string) => {
+    setPhotos((current) =>
+      current.map((photo) => {
+        if (photo.id !== photoId) return photo;
+        const draft = photo.draft[metric] ?? { value: '', dirty: false };
+        const value = draft.value.startsWith('-')
+          ? draft.value.slice(1)
+          : `-${draft.value}`;
+        return {
+          ...photo,
+          draft: { ...photo.draft, [metric]: { value, dirty: true } },
+        };
+      }),
     );
   };
 
@@ -261,24 +320,40 @@ export function ScanView({
         <div className="template-grid" data-testid="template-grid">
           {buildTemplate(photo.candidates, photo.mapping, photo.tab).map((cell) => {
             const candidate = cell.candidate;
-            const edited = photo.manual[cell.metric];
-            const inputValue = edited !== undefined
-              ? edited
+            const draft = photo.draft[cell.metric];
+            const committed = photo.manual[cell.metric] !== undefined
+              ? photo.manual[cell.metric]
               : candidate
                 ? formatMetricValue(cell.metric, candidate.value)
                 : '';
+            const inputValue = draft !== undefined ? draft.value : committed;
             const name = <div className="template-name">{cell.metric}</div>;
             const value = (
               <div className="template-value">
                 <input
                   className="template-input"
                   aria-label={`Value for ${cell.metric}`}
-                  type="number"
+                  type="text"
                   inputMode="decimal"
+                  autoComplete="off"
                   placeholder="—"
                   value={inputValue}
-                  onChange={(event) => setManual(photo.id, cell.metric, event.target.value)}
+                  onFocus={() => startEditing(photo.id, cell.metric)}
+                  onBlur={() => commitDraft(photo.id, cell.metric)}
+                  onChange={(event) => setDraft(photo.id, cell.metric, event.target.value)}
                 />
+                <button
+                  type="button"
+                  className="sign-toggle"
+                  aria-label={`Toggle minus for ${cell.metric}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    toggleSign(photo.id, cell.metric);
+                    (event.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
+                  }}
+                >
+                  −
+                </button>
               </div>
             );
             return (

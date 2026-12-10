@@ -287,6 +287,93 @@ it('skips a cell whose scanned value was cleared', async () => {
   });
 });
 
+it('starts editing with an empty field and restores the value when left blank', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Coolant Temp', 105, 0.8, 0.2)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  const { db } = await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const input = await findValueInput('Coolant Temp');
+  expect(input.value).toBe('105');
+
+  fireEvent.focus(input);
+  expect(valueInput('Coolant Temp').value).toBe('');
+
+  fireEvent.blur(valueInput('Coolant Temp'));
+  expect(valueInput('Coolant Temp').value).toBe('105');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    expect(readings).toEqual([
+      expect.objectContaining({ metric: 'Coolant Temp', value: 105, screenTab: 1 }),
+    ]);
+  });
+});
+
+it('uses the minus button to enter and save a negative value', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Boost Pressure', -9.6, 0.2, 0.2)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  const { db } = await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const input = await findValueInput('Boost Pressure');
+  fireEvent.focus(input);
+  fireEvent.click(screen.getByLabelText('Toggle minus for Boost Pressure'));
+  expect(valueInput('Boost Pressure').value).toBe('-');
+
+  fireEvent.change(valueInput('Boost Pressure'), { target: { value: '-8.2' } });
+  fireEvent.blur(valueInput('Boost Pressure'));
+  expect(valueInput('Boost Pressure').value).toBe('-8.2');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    expect(readings).toEqual([
+      expect.objectContaining({ metric: 'Boost Pressure', value: -8.2, screenTab: 1 }),
+    ]);
+  });
+});
+
+it('toggles the minus sign back off', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Boost Pressure', -9.6, 0.2, 0.2)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const input = await findValueInput('Boost Pressure');
+  fireEvent.focus(input);
+  const toggle = screen.getByLabelText('Toggle minus for Boost Pressure');
+
+  fireEvent.click(toggle);
+  expect(valueInput('Boost Pressure').value).toBe('-');
+
+  fireEvent.change(valueInput('Boost Pressure'), { target: { value: '-8.2' } });
+  fireEvent.click(toggle);
+  expect(valueInput('Boost Pressure').value).toBe('8.2');
+});
+
 it('lets the user type a value into a cell the scan could not read', async () => {
   vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
     candidates: [candidate('a', 'Coolant Temp', 105, 0.8, 0.2)],
