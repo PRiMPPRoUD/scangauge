@@ -1,6 +1,7 @@
 export type ScreenTab = 1 | 2 | 3;
 export type ReadingSource = 'photo' | 'manual';
 export type AlertOp = '>' | '<' | '>=' | '<=';
+export type AnomalySensitivity = 'low' | 'normal' | 'high';
 
 export interface Box {
   x0: number;
