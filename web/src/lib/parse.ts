@@ -45,78 +45,177 @@ function sameLine(a: Box, b: Box): boolean {
   return shorter > 0 && overlap >= 0.5 * shorter;
 }
 
-/**
- * Join the words that make up the anchor's label line. OCR splits "Manifold
- * Pressure" and "Cat Temp B1S1" into separate words; only merge across small
- * gaps (about 2.5% of the image width) so neighbouring cells stay separate.
- */
-function mergeLabelWords(anchor: OcrWord, items: OcrWord[]): string {
-  const line = items.filter(
-    (item) =>
-      /[a-z]/i.test(item.text) &&
-      valueOfToken(item.text) === null &&
-      sameLine(anchor.box, item.box),
-  );
-  const selected = [anchor];
-  let changed = true;
+/** A word is a label when it contains letters and no number of its own. */
+function isLabelWord(item: OcrWord): boolean {
+  return /[a-z]/i.test(item.text) && valueOfToken(item.text) === null;
+}
 
-  while (changed) {
-    changed = false;
-    let minX = Math.min(...selected.map((item) => item.box.x0));
-    let maxX = Math.max(...selected.map((item) => item.box.x1));
-
-    for (const item of line) {
-      if (selected.includes(item)) continue;
-      const gap =
-        item.box.x1 < minX
-          ? minX - item.box.x1
-          : item.box.x0 > maxX
-            ? item.box.x0 - maxX
-            : 0;
-      if (gap > 0.02) continue;
-
-      selected.push(item);
-      minX = Math.min(minX, item.box.x0);
-      maxX = Math.max(maxX, item.box.x1);
-      changed = true;
-    }
-  }
-
-  return selected
-    .sort((a, b) => a.box.x0 - b.box.x0)
-    .map((item) => item.text.trim())
-    .filter(Boolean)
-    .join(' ');
+/** A standalone minus/dash token, which OCR often splits from its number. */
+function isMinusToken(item: OcrWord): boolean {
+  return /^[-−–—]$/.test(item.text.trim());
 }
 
 /**
- * Find the nearest non-numeric text block that belongs to `valueBox` and
- * overlaps it horizontally. Labels normally sit above the number (y grows
- * downward), except for Engine Load, where the label is below.
+ * Tesseract often returns the minus of a negative reading (Boost/vacuum) as its
+ * own token immediately left of the digits. Attach it back so "-9.4" is not
+ * silently read as "+9.4".
  */
-export function nearestLabel(valueBox: Box, items: OcrWord[]): string | null {
-  let best: { word: OcrWord; distance: number } | null = null;
+function hasLeadingMinus(valueBox: Box, minusBoxes: Box[]): boolean {
+  return minusBoxes.some((minus) => {
+    const overlap =
+      Math.min(minus.y1, valueBox.y1) - Math.max(minus.y0, valueBox.y0);
+    const shorter = Math.min(minus.y1 - minus.y0, valueBox.y1 - valueBox.y0);
+    const onLeft = minus.x1 <= valueBox.x0 + 0.005;
+    const close = valueBox.x0 - minus.x1 <= 0.025;
+    return shorter > 0 && overlap >= 0.5 * shorter && onLeft && close;
+  });
+}
 
-  for (const item of items) {
-    if (!/[a-z]/i.test(item.text)) continue;
+function horizontalGap(a: Box, b: Box): number {
+  if (a.x1 < b.x0) return b.x0 - a.x1;
+  if (b.x1 < a.x0) return a.x0 - b.x1;
+  return 0;
+}
 
-    const above = item.box.y1 <= valueBox.y0 + 0.02;
-    const below =
-      isEngineLoadLabel(item.text) &&
-      item.box.y0 >= valueBox.y1 - 0.02 &&
-      item.box.y0 - valueBox.y1 <= 0.06;
-    const overlapsX = item.box.x1 > valueBox.x0 && item.box.x0 < valueBox.x1;
-    if ((!above && !below) || !overlapsX) continue;
+export interface LabelGroup {
+  text: string;
+  box: Box;
+  /** Mean OCR confidence 0..100. */
+  confidence: number;
+}
 
-    const distance = above
-      ? Math.abs(item.box.y1 - valueBox.y0)
-      : Math.abs(item.box.y0 - valueBox.y1);
-    if (best === null || distance < best.distance) {
-      best = { word: item, distance };
+/** A label line is at most one gauge cell wide. */
+const MAX_LABEL_WIDTH = 0.24;
+/** Longest believable label (letters only), e.g. "Barometric Pres". */
+const MAX_LABEL_LETTERS = 30;
+/** Labels are short phrases; longer runs are OCR noise across the screen. */
+const MAX_LABEL_WORDS = 4;
+
+function isUsefulLabelGroup(group: LabelGroup): boolean {
+  const letters = group.text.replace(/[^a-z]/gi, '').length;
+  const words = group.text.split(/\s+/).filter(Boolean).length;
+  return (
+    letters >= 2 &&
+    letters <= MAX_LABEL_LETTERS &&
+    words <= MAX_LABEL_WORDS &&
+    group.box.x1 - group.box.x0 <= MAX_LABEL_WIDTH &&
+    group.confidence >= 40
+  );
+}
+
+/**
+ * Group the words that make up each label line. OCR splits "Manifold Pressure"
+ * and "Cat Temp B1S1" into separate words; words on the same line are merged
+ * only across small gaps (~2% of the image width) so neighbouring cells stay
+ * separate. Returns the merged text, the union box, and the mean confidence.
+ *
+ * A row of garbage characters can span several cells ("TN ERC ~N IN ..."), so
+ * groups that are too wide, too long, or too low-confidence are discarded
+ * before they can be mistaken for a metric name.
+ */
+export function labelGroups(items: OcrWord[]): LabelGroup[] {
+  const labels = items.filter(
+    (item) => isLabelWord(item) && (item.confidence ?? 100) >= 40,
+  );
+  const parents = labels.map((_, index) => index);
+  const find = (index: number): number => {
+    while (parents[index] !== index) {
+      parents[index] = parents[parents[index]];
+      index = parents[index];
+    }
+    return index;
+  };
+  const union = (a: number, b: number) => {
+    const rootA = find(a);
+    const rootB = find(b);
+    if (rootA !== rootB) parents[rootB] = rootA;
+  };
+
+  for (let i = 0; i < labels.length; i += 1) {
+    for (let j = i + 1; j < labels.length; j += 1) {
+      if (
+        sameLine(labels[i].box, labels[j].box) &&
+        horizontalGap(labels[i].box, labels[j].box) <= 0.02
+      ) {
+        union(i, j);
+      }
     }
   }
 
-  return best ? mergeLabelWords(best.word, items) : null;
+  const grouped = new Map<number, OcrWord[]>();
+  labels.forEach((item, index) => {
+    const root = find(index);
+    const group = grouped.get(root);
+    if (group) group.push(item);
+    else grouped.set(root, [item]);
+  });
+
+  return [...grouped.values()]
+    .map((group) => {
+      const sorted = [...group].sort((a, b) => a.box.x0 - b.box.x0);
+      const confidence =
+        sorted.reduce((sum, item) => sum + (item.confidence ?? 100), 0) /
+        sorted.length;
+      return {
+        text: sorted
+          .map((item) => item.text.trim())
+          .filter(Boolean)
+          .join(' '),
+        box: {
+          x0: Math.min(...sorted.map((item) => item.box.x0)),
+          y0: Math.min(...sorted.map((item) => item.box.y0)),
+          x1: Math.max(...sorted.map((item) => item.box.x1)),
+          y1: Math.max(...sorted.map((item) => item.box.y1)),
+        },
+        confidence,
+      };
+    })
+    .filter(isUsefulLabelGroup);
+}
+
+/**
+ * The vertical distance a label may sit from its number. Neighbouring rows are
+ * roughly 10% of the image apart, so anything further than ~6% belongs to a
+ * different row and must not be inherited (this is what used to attach the
+ * "Fuel Level" label to the Ignition Timing number one row below it).
+ */
+const MAX_LABEL_GAP = 0.06;
+
+function isEngineLoadGroup(text: string): boolean {
+  return text
+    .split(/[^a-zA-Z]+/)
+    .some((token) => isEngineLoadLabel(token));
+}
+
+/**
+ * Find the nearest label block that belongs to `valueBox` and overlaps it
+ * horizontally. Labels normally sit above the number (y grows downward),
+ * except for Engine Load, which may sit below.
+ */
+export function nearestLabel(valueBox: Box, items: OcrWord[]): string | null {
+  let best: { text: string; distance: number } | null = null;
+
+  for (const group of labelGroups(items)) {
+    const above =
+      group.box.y1 <= valueBox.y0 + 0.02 &&
+      valueBox.y0 - group.box.y1 <= MAX_LABEL_GAP;
+    const below =
+      isEngineLoadGroup(group.text) &&
+      group.box.y0 >= valueBox.y1 - 0.02 &&
+      group.box.y0 - valueBox.y1 <= MAX_LABEL_GAP;
+    const overlapsX =
+      group.box.x1 > valueBox.x0 && group.box.x0 < valueBox.x1;
+    if ((!above && !below) || !overlapsX) continue;
+
+    const distance = above
+      ? Math.abs(group.box.y1 - valueBox.y0)
+      : Math.abs(group.box.y0 - valueBox.y1);
+    if (best === null || distance < best.distance) {
+      best = { text: group.text, distance };
+    }
+  }
+
+  return best ? best.text : null;
 }
 
 /**
@@ -125,11 +224,13 @@ export function nearestLabel(valueBox: Box, items: OcrWord[]): string | null {
  */
 export function wordsToCandidates(words: OcrWord[], screenTab: ScreenTab): OcrCandidate[] {
   const candidates: OcrCandidate[] = [];
+  const minusBoxes = words.filter(isMinusToken).map((word) => word.box);
 
   for (const word of words) {
-    const value = valueOfToken(word.text);
-    if (value === null) continue;
+    const parsed = valueOfToken(word.text);
+    if (parsed === null) continue;
     if (word.box.y0 >= 0.88) continue; // bottom tab strip
+    const value = hasLeadingMinus(word.box, minusBoxes) ? -Math.abs(parsed) : parsed;
 
     candidates.push({
       id: crypto.randomUUID(),
@@ -137,6 +238,7 @@ export function wordsToCandidates(words: OcrWord[], screenTab: ScreenTab): OcrCa
       value,
       bbox: word.box,
       screenTab,
+      confidence: word.confidence,
     });
   }
 

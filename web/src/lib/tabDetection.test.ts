@@ -45,7 +45,7 @@ describe('scoreTabs', () => {
   });
 
   it('maps the real sample photos to their tab', () => {
-    const expected: Record<string, number | null> = { '6248': 1, '6249': 2, '6250': null };
+    const expected: Record<string, number | null> = { '6248': 1, '6249': 2, '6250': 3 };
     for (const [name, data] of Object.entries(sampleData)) {
       const candidates = wordsToCandidates(data.words, 1);
       expect(scoreTabs(candidates, TAB_METRICS).tab, name).toBe(expected[name]);

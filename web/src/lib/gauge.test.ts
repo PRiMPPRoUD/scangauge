@@ -111,7 +111,7 @@ describe('detectGaugeRegion on real samples', () => {
     );
   });
 
-  it('reads the Fuel Level row on tab 2', () => {
+  it('labels tab 2 values with their own row, not the row above', () => {
     const data = sampleData['6249'];
     const region = detectGaugeRegion(data.words, data.width, data.height, layoutForTab(2));
     expect(region).not.toBeNull();
@@ -120,10 +120,18 @@ describe('detectGaugeRegion on real samples', () => {
     const candidates = wordsToCandidates(filterWordsToRegion(data.words, region), 2);
     expect(candidates).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ value: 11, label: 'Fuel Level' }),
         expect.objectContaining({ value: 12.7, label: 'Battery Voltage' }),
+        expect.objectContaining({ value: 31, label: 'Engine Load' }),
       ]),
     );
+    // The whole-photo pass cannot read the faint Fuel Level digits; the
+    // "11" fragment belongs to the Ignition row and must not inherit the
+    // Fuel Level label from two rows up.
+    expect(
+      candidates.some(
+        (candidate) => candidate.value === 11 && candidate.label === 'Fuel Level',
+      ),
+    ).toBe(false);
   });
 
   it('ignores numbers on the device body to the left of the gauge', () => {

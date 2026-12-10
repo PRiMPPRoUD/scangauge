@@ -45,8 +45,8 @@ describe('templateRows', () => {
 
   it('lays tab 3 out as two rows with the last row shorter', () => {
     expect(templateRows(3)).toEqual([
-      ['Boost Pressure', 'TFT', 'Instant KPL'],
-      ['Trip KPL', 'Engine Load'],
+      ['Boost Pressure', 'Instant KPL', 'TFT'],
+      ['Engine Load', 'Trip KPL'],
     ]);
   });
 });
@@ -144,7 +144,7 @@ describe('real gauge photos', () => {
     const value = (metric: string) =>
       cells.find((cell) => cell.metric === metric)?.candidate?.value;
 
-    expect(value('Fuel Level')).toBe(11);
+    expect(value('Speed')).toBe(0);
     expect(value('Battery Voltage')).toBe(12.7);
   });
 });

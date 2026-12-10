@@ -29,7 +29,7 @@ export const TAB_METRICS: Record<ScreenTab, string[]> = {
     'Cat Temp B1S2',
     'Trip Distance',
   ],
-  3: ['Boost Pressure', 'TFT', 'Instant KPL', 'Trip KPL', 'Engine Load'],
+  3: ['Boost Pressure', 'Instant KPL', 'TFT', 'Engine Load', 'Trip KPL'],
 };
 
 const METRIC_UNITS: Record<string, string> = {

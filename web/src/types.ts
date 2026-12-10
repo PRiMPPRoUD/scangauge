@@ -54,4 +54,6 @@ export interface OcrCandidate {
   value: number;
   bbox: Box;
   screenTab: ScreenTab;
+  /** Tesseract confidence 0..100. Optional for fixtures and tests. */
+  confidence?: number;
 }

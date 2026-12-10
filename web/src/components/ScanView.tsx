@@ -50,9 +50,37 @@ function createPhoto(file: File): PhotoState {
   };
 }
 
-function mappingFor(candidates: OcrCandidate[], tab: ScreenTab | null): Record<string, string> {
+function mappingFor(
+  candidates: OcrCandidate[],
+  tab: ScreenTab | null,
+  words: OcrWord[] = [],
+): Record<string, string> {
   if (tab === null) return {};
-  return assignCandidates(candidates, tab);
+  const metrics = TAB_METRICS[tab];
+  const mapping: Record<string, string> = {};
+  const used = new Set<string>();
+
+  // Cell-voted candidates already carry their metric name; trust it directly
+  // instead of re-deriving it from a possibly noisy grid.
+  for (const candidate of candidates) {
+    if (metrics.includes(candidate.label) && !used.has(candidate.label)) {
+      mapping[candidate.id] = candidate.label;
+      used.add(candidate.label);
+    }
+  }
+
+  const rest = assignCandidates(
+    candidates.filter((candidate) => mapping[candidate.id] === undefined),
+    tab,
+    words,
+  );
+  for (const [id, metric] of Object.entries(rest)) {
+    if (metric !== '' && !used.has(metric)) {
+      mapping[id] = metric;
+      used.add(metric);
+    }
+  }
+  return mapping;
 }
 
 export function ScanView({
@@ -138,7 +166,7 @@ export function ScanView({
               tab: result.tab,
               candidates: result.candidates,
               region: result.region,
-              mapping: mappingFor(result.candidates, result.tab),
+              mapping: mappingFor(result.candidates, result.tab, result.words),
               message: result.candidates.length === 0 ? 'No values found in this photo' : '',
             };
           }),
@@ -159,15 +187,20 @@ export function ScanView({
     setPhotos((current) =>
       current.map((p) => {
         if (p.id !== photoId) return p;
-        const applied = p.words.length > 0
-          ? candidatesForTab(p.words, p.width, p.height, tab)
-          : { candidates: p.candidates, region: p.region };
+        // Re-clicking the detected tab keeps the voted/close-up readings;
+        // only a genuinely different tab re-derives candidates from words.
+        const applied =
+          tab === p.tab
+            ? { candidates: p.candidates, region: p.region }
+            : p.words.length > 0
+              ? candidatesForTab(p.words, p.width, p.height, tab)
+              : { candidates: p.candidates, region: p.region };
         return {
           ...p,
           tab,
           region: applied.region,
           candidates: applied.candidates,
-          mapping: mappingFor(applied.candidates, tab),
+          mapping: mappingFor(applied.candidates, tab, p.words),
           manual: {},
         };
       }),

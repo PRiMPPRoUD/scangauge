@@ -70,7 +70,7 @@ describe('nearestLabel', () => {
     const value = box(0.40, 0.50, 0.50, 0.55);
     const items = [
       { text: '123', box: box(0.40, 0.44, 0.50, 0.48) },
-      { text: 'Engine RPM', box: box(0.38, 0.30, 0.54, 0.34) },
+      { text: 'Engine RPM', box: box(0.38, 0.40, 0.54, 0.45) },
     ];
     expect(nearestLabel(value, items)).toBe('Engine RPM');
   });
