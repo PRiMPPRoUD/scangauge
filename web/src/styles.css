@@ -223,6 +223,10 @@ h2 {
   margin-top: 16px;
 }
 
+.chart-caption {
+  margin: 8px 0 0;
+}
+
 .anomaly-list {
   margin: 0;
   padding-left: 18px;

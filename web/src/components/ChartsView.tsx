@@ -4,10 +4,11 @@ import { useApp } from '../state/AppContext';
 import { allReadings } from '../db/readings';
 import { allMetrics } from '../db/metrics';
 import { chartPoints, type ChartPoint } from '../lib/chart';
+import { detectAnomalies } from '../lib/anomaly';
 import type { MetricDef, Reading } from '../types';
 
 export function ChartsView() {
-  const { db, revision } = useApp();
+  const { db, revision, settings } = useApp();
   const [readings, setReadings] = useState<Reading[]>([]);
   const [metrics, setMetrics] = useState<MetricDef[]>([]);
   const [selected, setSelected] = useState('');
@@ -37,10 +38,25 @@ export function ChartsView() {
     };
   }, [db, revision]);
 
-  const points = useMemo(
-    () => chartPoints(readings.filter((reading) => reading.metric === selected)),
-    [readings, selected],
+  const anomalies = useMemo(
+    () =>
+      settings.anomalyDetection
+        ? detectAnomalies(readings, settings.anomalySensitivity)
+        : new Map(),
+    [readings, settings.anomalyDetection, settings.anomalySensitivity],
   );
+
+  const points = useMemo(
+    () =>
+      chartPoints(
+        readings.filter((reading) => reading.metric === selected),
+        30,
+        anomalies,
+      ),
+    [readings, selected, anomalies],
+  );
+
+  const hasAnomaly = points.some((point) => point.anomaly);
 
   return (
     <div className="page">
@@ -69,6 +85,9 @@ export function ChartsView() {
               <ChartCanvas label={`${selected} chart`} points={points} />
             )}
           </div>
+          {hasAnomaly && (
+            <p className="muted chart-caption">Red dots are unusual readings.</p>
+          )}
         </>
       )}
     </div>
@@ -92,13 +111,32 @@ function ChartCanvas({ label, points }: { label: string; points: ChartPoint[] })
             backgroundColor: 'rgba(77, 141, 255, 0.15)',
             tension: 0.3,
             fill: true,
-            pointRadius: 2,
+            pointRadius: points.map((point) => (point.anomaly ? 5 : 2)),
+            pointBackgroundColor: points.map((point) =>
+              point.anomaly ? '#ff5a5f' : '#4d8dff',
+            ),
+            pointBorderColor: points.map((point) =>
+              point.anomaly ? '#ff5a5f' : '#4d8dff',
+            ),
           },
         ],
       },
       options: {
         animation: false,
-        plugins: { legend: { display: false } },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (context) => {
+                const point = points[context.dataIndex];
+                const base = `${label}: ${context.formattedValue}`;
+                return point?.anomaly && point.reason
+                  ? `${base} — ${point.reason}`
+                  : base;
+              },
+            },
+          },
+        },
         scales: {
           x: { ticks: { color: '#93a3c4' }, grid: { color: '#24314d' } },
           y: { ticks: { color: '#93a3c4' }, grid: { color: '#24314d' } },
