@@ -88,6 +88,50 @@ it('reads three photos, detects each tab, and saves all readings', async () => {
   });
 });
 
+it('saves one averaged reading when a metric appears on several tabs', async () => {
+  const results = [
+    { tab: 1 as const, candidates: [candidate('b1', 'Boost Pressure', -9.6, 0.2, 0.2)] },
+    { tab: 2 as const, candidates: [candidate('e2', 'Engine Load', 28, 0.5, 0.2)] },
+    {
+      tab: 3 as const,
+      candidates: [
+        candidate('b3', 'Boost Pressure', -9.4, 0.2, 0.2),
+        candidate('e3', 'Engine Load', 27, 0.5, 0.8),
+      ],
+    },
+  ];
+  let call = 0;
+  vi.mocked(scanGaugeAnyTab).mockImplementation(async () => {
+    const result = results[Math.min(call++, results.length - 1)];
+    return {
+      candidates: result.candidates,
+      region: null,
+      words: [],
+      width: 100,
+      height: 100,
+      tab: result.tab,
+    };
+  });
+
+  const { db } = await renderWithApp(<ScanView />);
+  changeFiles(3);
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Save Readings' })).not.toBeDisabled();
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
+
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    const boost = readings.filter((reading) => reading.metric === 'Boost Pressure');
+    const load = readings.filter((reading) => reading.metric === 'Engine Load');
+    expect(boost).toHaveLength(1);
+    expect(boost[0]).toMatchObject({ value: -9.5, screenTab: 1 });
+    expect(load).toHaveLength(1);
+    expect(load[0]).toMatchObject({ value: 27.5, screenTab: 2 });
+  });
+});
+
 it('asks which tab when detection fails, then saves with the chosen tab', async () => {
   vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
     candidates: [candidate('c1', 'Coolant Temp', 105)],

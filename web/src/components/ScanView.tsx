@@ -15,6 +15,9 @@ const MAX_PHOTOS = 3;
 /** Only Boost Pressure can be negative; its minus sign is fixed in the cell. */
 const SIGNED_METRIC = 'Boost Pressure';
 
+/** Metrics shown on more than one tab are averaged into a single reading. */
+const AVERAGED_METRICS = new Set(['Boost Pressure', 'Engine Load']);
+
 /** Values are edited as magnitudes; the sign is shown separately. */
 function withoutSign(value: string): string {
   return value.replace(/-/g, '');
@@ -401,26 +404,45 @@ export function ScanView({
   const save = async () => {
     const timestamp = Date.now();
     let saved = 0;
+    const saveValue = async (metric: string, value: number, screenTab: ScreenTab) => {
+      const { firedAlerts } = await saveReadingWithAlerts(db, {
+        metric,
+        value,
+        timestamp,
+        source: 'photo',
+        screenTab,
+      });
+      for (const alert of firedAlerts) {
+        showAlertNotification(alert.rule.metric, alert.value, alert.rule);
+      }
+      saved += 1;
+    };
+
+    // Boost Pressure and Engine Load appear on more than one tab, so one
+    // multi-photo scan can read the same metric twice. Save the mean of those
+    // duplicates once, under the first tab that shows the metric.
+    const repeated = new Map<string, { sum: number; count: number; screenTab: ScreenTab }>();
     for (const photo of photos) {
       if (photo.status !== 'done' || photo.tab === null || photoBlocked(photo)) continue;
-      const saveValue = async (metric: string, value: number) => {
-        const { firedAlerts } = await saveReadingWithAlerts(db, {
-          metric,
-          value,
-          timestamp,
-          source: 'photo',
-          screenTab: photo.tab as ScreenTab,
-        });
-        for (const alert of firedAlerts) {
-          showAlertNotification(alert.rule.metric, alert.value, alert.rule);
-        }
-        saved += 1;
-      };
-
       for (const [metric, value] of cellValues(photo)) {
-        await saveValue(metric, value);
+        if (!AVERAGED_METRICS.has(metric)) {
+          await saveValue(metric, value, photo.tab);
+          continue;
+        }
+        const existing = repeated.get(metric);
+        if (existing) {
+          existing.sum += value;
+          existing.count += 1;
+          existing.screenTab = Math.min(existing.screenTab, photo.tab) as ScreenTab;
+        } else {
+          repeated.set(metric, { sum: value, count: 1, screenTab: photo.tab });
+        }
       }
     }
+    for (const [metric, group] of repeated) {
+      await saveValue(metric, group.sum / group.count, group.screenTab);
+    }
+
     if (saved > 0) {
       refresh();
       onSaved?.();
