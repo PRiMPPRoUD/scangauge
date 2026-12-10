@@ -4,6 +4,8 @@ import { allReadings } from '../db/readings';
 import { allMetrics } from '../db/metrics';
 import { latestPerMetricFromList } from '../lib/readings';
 import { formatMetricValue } from '../lib/format';
+import { detectAnomalies, readingKey } from '../lib/anomaly';
+import { AnomalyCard } from './AnomalyCard';
 import type { MetricDef, Reading } from '../types';
 
 export function Dashboard({
@@ -13,7 +15,7 @@ export function Dashboard({
   onAddPhoto: () => void;
   onManualEntry: () => void;
 }) {
-  const { db, revision } = useApp();
+  const { db, revision, settings } = useApp();
   const [readings, setReadings] = useState<Reading[]>([]);
   const [metrics, setMetrics] = useState<MetricDef[]>([]);
 
@@ -35,6 +37,13 @@ export function Dashboard({
   }, [db, revision]);
 
   const latest = useMemo(() => latestPerMetricFromList(readings), [readings]);
+  const anomalies = useMemo(
+    () =>
+      settings.anomalyDetection
+        ? detectAnomalies(readings, settings.anomalySensitivity)
+        : new Map(),
+    [readings, settings.anomalyDetection, settings.anomalySensitivity],
+  );
 
   if (readings.length === 0) {
     return (
@@ -68,10 +77,14 @@ export function Dashboard({
         {metrics.map((metric) => {
           const reading = latest[metric.name];
           if (!reading) return null;
+          const unusual = anomalies.has(readingKey(reading));
           return (
             <div className="card reading" key={metric.name}>
               <div>
-                <div className="metric-name">{metric.name}</div>
+                <div className="metric-line">
+                  <div className="metric-name">{metric.name}</div>
+                  {unusual && <span className="badge warn">Unusual</span>}
+                </div>
                 <div className="muted">Tab {reading.screenTab}</div>
               </div>
               <div className="value">
@@ -82,6 +95,8 @@ export function Dashboard({
           );
         })}
       </div>
+
+      <AnomalyCard readings={readings} />
     </div>
   );
 }

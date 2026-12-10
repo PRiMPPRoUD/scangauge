@@ -195,8 +195,43 @@ h2 {
   margin-bottom: 0;
 }
 
+.metric-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .metric-name {
   font-weight: 600;
+}
+
+.badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.badge.warn {
+  color: #1a1306;
+  background: var(--warn);
+}
+
+.anomaly-card {
+  margin-top: 16px;
+}
+
+.anomaly-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+}
+
+.anomaly-list li {
+  line-height: 1.35;
 }
 
 .value {
