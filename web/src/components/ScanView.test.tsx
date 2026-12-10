@@ -45,7 +45,13 @@ const changeFiles = (count: number) => {
   const input = screen.getByLabelText('Gauge photos');
   const f = files(count);
   fireEvent.change(input, { target: { files: f } });
-}
+};
+
+const valueInput = (metric: string) =>
+  screen.getByLabelText(`Value for ${metric}`) as HTMLInputElement;
+
+const findValueInput = async (metric: string) =>
+  (await screen.findByLabelText(`Value for ${metric}`)) as HTMLInputElement;
 
 it('reads three photos, detects each tab, and saves all readings', async () => {
   let call = 0;
@@ -69,9 +75,9 @@ it('reads three photos, detects each tab, and saves all readings', async () => {
   const { db } = await renderWithApp(<ScanView />);
   changeFiles(3);
 
-  expect(await screen.findByText('105')).toBeTruthy();
-  expect(await screen.findByText('60.0')).toBeTruthy();
-  expect(await screen.findByText('40')).toBeTruthy();
+  expect((await findValueInput('Coolant Temp')).value).toBe('105');
+  expect((await findValueInput('Fuel Level')).value).toBe('60.0');
+  expect((await findValueInput('TFT')).value).toBe('40');
 
   fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
 
@@ -136,7 +142,9 @@ it('blocks saving when two photos share a tab, then allows it after reassignment
   changeFiles(2);
 
   await waitFor(() => {
-    expect(screen.getAllByText('105').length).toBe(2);
+    const inputs = screen.getAllByLabelText('Value for Coolant Temp') as HTMLInputElement[];
+    expect(inputs).toHaveLength(2);
+    expect(inputs.every((input) => input.value === '105')).toBe(true);
   });
   expect(screen.getByRole('button', { name: 'Save Readings' })).toBeDisabled();
 
@@ -202,9 +210,81 @@ it('lays the readings out in gauge order and leaves missed values empty', async 
     'Intake Temp',
     'Fuel Flow',
   ]);
-  expect(within(cells[2]).getByText('105')).toBeTruthy();
-  expect(within(cells[8]).getByText('2.10')).toBeTruthy();
-  expect(within(cells[0]).getByText('—')).toBeTruthy();
+  expect((within(cells[2]).getByLabelText('Value for Coolant Temp') as HTMLInputElement).value).toBe('105');
+  expect((within(cells[8]).getByLabelText('Value for Fuel Flow') as HTMLInputElement).value).toBe('2.10');
+  expect((within(cells[0]).getByLabelText('Value for Boost Pressure') as HTMLInputElement).value).toBe('');
+});
+
+it('keeps the fixed template slots and has no parameter dropdowns', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Coolant Temp', 105, 0.8, 0.2)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const grid = await screen.findByTestId('template-grid');
+  expect(within(grid).getAllByTestId('template-cell')).toHaveLength(9);
+  expect(within(grid).queryAllByRole('combobox')).toHaveLength(0);
+});
+
+it('lets the user correct a scanned value before saving', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Coolant Temp', 105, 0.8, 0.2)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  const { db } = await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const input = await findValueInput('Coolant Temp');
+  expect(input.value).toBe('105');
+  fireEvent.change(input, { target: { value: '107' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
+
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    expect(readings).toEqual([
+      expect.objectContaining({ metric: 'Coolant Temp', value: 107, screenTab: 1 }),
+    ]);
+  });
+});
+
+it('skips a cell whose scanned value was cleared', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [
+      candidate('a', 'Coolant Temp', 105, 0.8, 0.2),
+      candidate('b', 'Fuel Flow', 1.29, 0.8, 0.8),
+    ],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  const { db } = await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const input = await findValueInput('Coolant Temp');
+  fireEvent.change(input, { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
+
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    expect(readings).toEqual([
+      expect.objectContaining({ metric: 'Fuel Flow', value: 1.29, screenTab: 1 }),
+    ]);
+  });
 });
 
 it('lets the user type a value into a cell the scan could not read', async () => {
@@ -220,7 +300,7 @@ it('lets the user type a value into a cell the scan could not read', async () =>
   const { db } = await renderWithApp(<ScanView />);
   changeFiles(1);
 
-  const input = await screen.findByLabelText('Enter value for Fuel Flow');
+  const input = await findValueInput('Fuel Flow');
   fireEvent.change(input, { target: { value: '3.7' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
 
@@ -291,9 +371,9 @@ it('prints each reading with the precision the gauge shows', async () => {
   await renderWithApp(<ScanView />);
   changeFiles(1);
 
-  const grid = await screen.findByTestId('template-grid');
-  expect(within(grid).getByText('14.0')).toBeTruthy();
-  expect(within(grid).getByText('65.1')).toBeTruthy();
+  await screen.findByTestId('template-grid');
+  expect((await findValueInput('Battery Voltage')).value).toBe('14.0');
+  expect((await findValueInput('Fuel Level')).value).toBe('65.1');
 });
 
 it('offers the template for manual entry when nothing could be read', async () => {
@@ -313,7 +393,7 @@ it('offers the template for manual entry when nothing could be read', async () =
   expect(await screen.findByText('No values found in this photo')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '2' }));
 
-  const input = await screen.findByLabelText('Enter value for Fuel Level');
+  const input = await findValueInput('Fuel Level');
   fireEvent.change(input, { target: { value: '55' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
 

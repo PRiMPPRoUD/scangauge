@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useApp } from '../state/AppContext';
-import { allMetrics, TAB_METRICS } from '../db/metrics';
+import { TAB_METRICS } from '../db/metrics';
 import { saveReadingWithAlerts } from '../lib/saveReading';
 import { showAlertNotification } from '../lib/notifications';
 import { downscaleImage, type DownscaledImage } from '../lib/image';
@@ -8,7 +8,7 @@ import { scanGaugeAnyTab, candidatesForTab } from '../lib/ocr';
 import { assignCandidates, buildTemplate } from '../lib/template';
 import { formatMetricValue } from '../lib/format';
 import { parseNumber } from '../lib/parse';
-import type { Box, MetricDef, OcrCandidate, OcrWord, ScreenTab } from '../types';
+import type { Box, OcrCandidate, OcrWord, ScreenTab } from '../types';
 
 const MAX_PHOTOS = 3;
 
@@ -91,20 +91,9 @@ export function ScanView({
   onManualEntry?: () => void;
 }) {
   const { db, refresh } = useApp();
-  const [metrics, setMetrics] = useState<MetricDef[]>([]);
   const [photos, setPhotos] = useState<PhotoState[]>([]);
   const [message, setMessage] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    allMetrics(db).then((loaded) => {
-      if (!cancelled) setMetrics(loaded);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [db]);
 
   const tabMetrics = useMemo(() => TAB_METRICS, []);
 
@@ -122,15 +111,30 @@ export function ScanView({
     return duplicateTabs.has(photo.tab);
   };
 
+  /**
+   * Values that would be saved for one photo, in the fixed gauge order.
+   * An edit always wins over the OCR reading; clearing a cell omits it.
+   */
+  function cellValues(photo: PhotoState): Map<string, number> {
+    const values = new Map<string, number>();
+    if (photo.tab === null) return values;
+    for (const cell of buildTemplate(photo.candidates, photo.mapping, photo.tab)) {
+      const edited = photo.manual[cell.metric];
+      if (edited !== undefined) {
+        if (edited.trim() === '') continue;
+        const parsed = parseNumber(edited);
+        if (parsed !== null) values.set(cell.metric, parsed);
+        continue;
+      }
+      if (cell.candidate) values.set(cell.metric, cell.candidate.value);
+    }
+    return values;
+  }
+
   const canSave = photos.length > 0
     && photos.every((photo) => photo.status !== 'ocr')
     && photos.every((photo) => !photoBlocked(photo))
-    && photos.some((photo) =>
-      Object.values(photo.mapping).some((metric) => metric !== '')
-      || Object.values(photo.manual).some(
-        (value) => value.trim() !== '' && parseNumber(value) !== null,
-      ),
-    );
+    && photos.some((photo) => cellValues(photo).size > 0);
 
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
@@ -222,12 +226,6 @@ export function ScanView({
     );
   };
 
-  const metricOptionsFor = (photo: PhotoState) => {
-    const tab = photo.tab ?? photo.autoTab ?? 1;
-    const allowed = new Set(tabMetrics[tab]);
-    return metrics.filter((metric) => allowed.has(metric.name));
-  };
-
   const renderPhoto = (photo: PhotoState) => (
     <div className="card photo-card" key={photo.id}>
       <div className="photo-head">
@@ -263,15 +261,24 @@ export function ScanView({
         <div className="template-grid" data-testid="template-grid">
           {buildTemplate(photo.candidates, photo.mapping, photo.tab).map((cell) => {
             const candidate = cell.candidate;
-            const manual = photo.manual[cell.metric] ?? '';
+            const edited = photo.manual[cell.metric];
+            const inputValue = edited !== undefined
+              ? edited
+              : candidate
+                ? formatMetricValue(cell.metric, candidate.value)
+                : '';
             const name = <div className="template-name">{cell.metric}</div>;
             const value = (
               <div className="template-value">
-                {candidate
-                  ? formatMetricValue(cell.metric, candidate.value)
-                  : manual.trim() !== ''
-                    ? manual
-                    : '—'}
+                <input
+                  className="template-input"
+                  aria-label={`Value for ${cell.metric}`}
+                  type="number"
+                  inputMode="decimal"
+                  placeholder="—"
+                  value={inputValue}
+                  onChange={(event) => setManual(photo.id, cell.metric, event.target.value)}
+                />
               </div>
             );
             return (
@@ -291,39 +298,6 @@ export function ScanView({
                     {name}
                     {value}
                   </>
-                )}
-                {candidate ? (
-                  <select
-                    aria-label={`Metric for ${formatMetricValue(cell.metric, candidate.value)}`}
-                    value={photo.mapping[candidate.id] ?? ''}
-                    onChange={(event) =>
-                      setPhotos((current) =>
-                        current.map((p) => {
-                          if (p.id !== photo.id) return p;
-                          return {
-                            ...p,
-                            mapping: { ...p.mapping, [candidate.id]: event.target.value },
-                          };
-                        }),
-                      )
-                    }
-                  >
-                    <option value="">Ignore</option>
-                    {metricOptionsFor(photo).map((metric) => (
-                      <option key={metric.name} value={metric.name}>
-                        {metric.name}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    aria-label={`Enter value for ${cell.metric}`}
-                    type="number"
-                    inputMode="decimal"
-                    placeholder="Enter"
-                    value={manual}
-                    onChange={(event) => setManual(photo.id, cell.metric, event.target.value)}
-                  />
                 )}
               </div>
             );
@@ -381,19 +355,7 @@ export function ScanView({
         saved += 1;
       };
 
-      const assigned = new Set<string>();
-      for (const candidate of photo.candidates) {
-        const metric = photo.mapping[candidate.id];
-        if (!metric) continue;
-        assigned.add(metric);
-        await saveValue(metric, candidate.value);
-      }
-
-      for (const metric of tabMetrics[photo.tab]) {
-        if (assigned.has(metric)) continue;
-        const raw = photo.manual[metric]?.trim() ?? '';
-        const value = parseNumber(raw);
-        if (value === null) continue;
+      for (const [metric, value] of cellValues(photo)) {
         await saveValue(metric, value);
       }
     }
