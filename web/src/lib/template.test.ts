@@ -43,10 +43,10 @@ describe('templateRows', () => {
     ]);
   });
 
-  it('lays tab 3 out as two rows with the last row shorter', () => {
+  it('lays tab 3 out in the order the gauge shows it', () => {
     expect(templateRows(3)).toEqual([
-      ['Boost Pressure', 'Instant KPL', 'TFT'],
-      ['Engine Load', 'Trip KPL'],
+      ['Boost Pressure', 'TFT', 'Instant KPL'],
+      ['Trip KPL', 'Engine Load'],
     ]);
   });
 });

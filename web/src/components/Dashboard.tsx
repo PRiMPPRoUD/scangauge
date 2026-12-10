@@ -3,7 +3,7 @@ import { useApp } from '../state/AppContext';
 import { allReadings } from '../db/readings';
 import { allMetrics } from '../db/metrics';
 import { latestPerMetricFromList } from '../lib/readings';
-import { formatValue } from '../lib/format';
+import { formatMetricValue } from '../lib/format';
 import type { MetricDef, Reading } from '../types';
 
 export function Dashboard({
@@ -75,7 +75,7 @@ export function Dashboard({
                 <div className="muted">Tab {reading.screenTab}</div>
               </div>
               <div className="value">
-                {formatValue(reading.value)}{' '}
+                {formatMetricValue(reading.metric, reading.value)}{' '}
                 <span className="unit">{metric.unit}</span>
               </div>
             </div>

@@ -70,7 +70,7 @@ it('reads three photos, detects each tab, and saves all readings', async () => {
   changeFiles(3);
 
   expect(await screen.findByText('105')).toBeTruthy();
-  expect(await screen.findByText('60')).toBeTruthy();
+  expect(await screen.findByText('60.0')).toBeTruthy();
   expect(await screen.findByText('40')).toBeTruthy();
 
   fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
@@ -203,7 +203,7 @@ it('lays the readings out in gauge order and leaves missed values empty', async 
     'Fuel Flow',
   ]);
   expect(within(cells[2]).getByText('105')).toBeTruthy();
-  expect(within(cells[8]).getByText('2.1')).toBeTruthy();
+  expect(within(cells[8]).getByText('2.10')).toBeTruthy();
   expect(within(cells[0]).getByText('—')).toBeTruthy();
 });
 
@@ -235,9 +235,29 @@ it('lets the user type a value into a cell the scan could not read', async () =>
   });
 });
 
-it('shows the Engine Load number above its label like the device', async () => {
+it('shows the Engine Load number above its label on tab 3', async () => {
   vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
     candidates: [candidate('a', 'Engine Load', 33, 0.5, 0.5)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 3,
+  });
+
+  await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const grid = await screen.findByTestId('template-grid');
+  const cell = Array.from(
+    within(grid).getAllByTestId('template-cell'),
+  ).find((item) => item.getAttribute('data-metric') === 'Engine Load');
+  expect(cell?.firstElementChild?.className).toBe('template-value');
+});
+
+it('keeps the Engine Load label above its value on tab 2', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Engine Load', 28, 0.5, 0.5)],
     region: null,
     words: [],
     width: 100,
@@ -252,7 +272,28 @@ it('shows the Engine Load number above its label like the device', async () => {
   const cell = Array.from(
     within(grid).getAllByTestId('template-cell'),
   ).find((item) => item.getAttribute('data-metric') === 'Engine Load');
-  expect(cell?.firstElementChild?.className).toBe('template-value');
+  expect(cell?.firstElementChild?.className).toBe('template-name');
+});
+
+it('prints each reading with the precision the gauge shows', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [
+      candidate('a', 'Battery Voltage', 14, 0.7, 0.5),
+      candidate('b', 'Fuel Level', 65.1, 0.3, 0.5),
+    ],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 2,
+  });
+
+  await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const grid = await screen.findByTestId('template-grid');
+  expect(within(grid).getByText('14.0')).toBeTruthy();
+  expect(within(grid).getByText('65.1')).toBeTruthy();
 });
 
 it('offers the template for manual entry when nothing could be read', async () => {

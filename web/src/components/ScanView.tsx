@@ -6,7 +6,7 @@ import { showAlertNotification } from '../lib/notifications';
 import { downscaleImage, type DownscaledImage } from '../lib/image';
 import { scanGaugeAnyTab, candidatesForTab } from '../lib/ocr';
 import { assignCandidates, buildTemplate } from '../lib/template';
-import { formatValue } from '../lib/format';
+import { formatMetricValue } from '../lib/format';
 import { parseNumber } from '../lib/parse';
 import type { Box, MetricDef, OcrCandidate, OcrWord, ScreenTab } from '../types';
 
@@ -268,7 +268,7 @@ export function ScanView({
             const value = (
               <div className="template-value">
                 {candidate
-                  ? formatValue(candidate.value)
+                  ? formatMetricValue(cell.metric, candidate.value)
                   : manual.trim() !== ''
                     ? manual
                     : '—'}
@@ -281,10 +281,20 @@ export function ScanView({
                 data-metric={cell.metric}
                 key={cell.metric}
               >
-                {cell.metric === 'Engine Load' ? [value, name] : [name, value]}
+                {photo.tab === 3 && cell.metric === 'Engine Load' ? (
+                  <>
+                    {value}
+                    {name}
+                  </>
+                ) : (
+                  <>
+                    {name}
+                    {value}
+                  </>
+                )}
                 {candidate ? (
                   <select
-                    aria-label={`Metric for ${formatValue(candidate.value)}`}
+                    aria-label={`Metric for ${formatMetricValue(cell.metric, candidate.value)}`}
                     value={photo.mapping[candidate.id] ?? ''}
                     onChange={(event) =>
                       setPhotos((current) =>
@@ -324,7 +334,7 @@ export function ScanView({
         <div className="list">
           {photo.candidates.map((candidate) => (
             <div className="card candidate" key={candidate.id}>
-              <div className="value">{formatValue(candidate.value)}</div>
+              <div className="value">{formatMetricValue(candidate.label, candidate.value)}</div>
               <div className="muted">{candidate.label || 'Unknown label'}</div>
             </div>
           ))}

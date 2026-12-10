@@ -14,6 +14,13 @@ it('covers the readings on all three gauge tabs', () => {
   expect(new Set(TAB_METRICS[1]).size).toBe(9);
   expect(new Set(TAB_METRICS[2]).size).toBe(9);
   expect(new Set(TAB_METRICS[3]).size).toBe(5);
+  expect(TAB_METRICS[3]).toEqual([
+    'Boost Pressure',
+    'TFT',
+    'Instant KPL',
+    'Trip KPL',
+    'Engine Load',
+  ]);
   expect(DEFAULT_METRICS).toHaveLength(21);
   expect(DEFAULT_METRICS.map((metric) => metric.name)).toContain('Trip KPL');
 });

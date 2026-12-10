@@ -12,9 +12,11 @@ import {
   parseCellText,
   selectMetricValues,
   type CellRead,
+  type MetricCell,
 } from './cells';
 import { detectGaugeRegion, filterWordsToRegion, layoutForTab } from './gauge';
-import type { OcrWord, ScreenTab } from '../types';
+import { formatMetricValue } from './format';
+import type { OcrCandidate, OcrWord, ScreenTab } from '../types';
 
 const passData = pct as Record<string, OcrWord[]>;
 const sampleData = samples as Record<
@@ -64,11 +66,11 @@ function readPhoto(name: string, tab: ScreenTab): Map<string, number> {
 
   const wholeScoped = filterWordsToRegion(sample.words, region);
   const wordPasses: OcrWord[][] = [
-    wholeScoped,
     passData[`${name}_88_3`] ?? [],
     passData[`${name}_88_11`] ?? [],
     passData[`${name}_92_3`] ?? [],
     passData[`${name}_92_11`] ?? [],
+    wholeScoped,
   ];
   const passes = wordPasses.map((words) => wordsToCandidates(words, tab));
   const cells = mergeMetricCells(
@@ -175,19 +177,53 @@ describe('chooseCellValue', () => {
 });
 
 describe('close-up override guard', () => {
+  const refineCell = (metric: string): MetricCell => ({
+    metric,
+    labelBox: null,
+    box: { x0: 0.3, y0: 0.4, x1: 0.45, y1: 0.47 },
+  });
+
   const refineSelection = (fallback: CellRead) => {
-    const cell = {
-      metric: 'Engine Load',
-      labelBox: null,
-      box: { x0: 0.3, y0: 0.4, x1: 0.45, y1: 0.47 },
-    };
     return {
       values: new Map<string, CellRead>(),
-      refine: [cell],
+      refine: [refineCell('Engine Load')],
       fallbacks: new Map([['Engine Load', fallback]]),
       fallbackBoxes: new Map(),
     };
   };
+
+  it('ignores a lone low-confidence close-up when there was no fallback', () => {
+    const selection = {
+      values: new Map<string, CellRead>(),
+      refine: [refineCell('Engine RPM')],
+      fallbacks: new Map<string, CellRead>(),
+      fallbackBoxes: new Map(),
+    };
+    const values = applyCellReads(
+      selection,
+      new Map([['Engine RPM', [{ value: 0, confidence: 40 }]]]),
+    );
+    expect(values.has('Engine RPM')).toBe(false);
+  });
+
+  it('accepts two agreeing close-ups when there was no fallback', () => {
+    const selection = {
+      values: new Map<string, CellRead>(),
+      refine: [refineCell('Engine RPM')],
+      fallbacks: new Map<string, CellRead>(),
+      fallbackBoxes: new Map(),
+    };
+    const values = applyCellReads(
+      selection,
+      new Map([
+        ['Engine RPM', [
+          { value: 756, confidence: 55 },
+          { value: 756, confidence: 58 },
+        ]],
+      ]),
+    );
+    expect(values.get('Engine RPM')?.value).toBe(756);
+  });
 
   it('keeps the fallback when a lone close-up read disagrees', () => {
     const values = applyCellReads(refineSelection({ value: 27, confidence: 97 }), new Map([
@@ -225,11 +261,11 @@ function readNewPhoto(name: string, tab: ScreenTab): Map<string, number> {
     FALLBACK_REGION;
   const wholeScoped = filterWordsToRegion(sample.words, region);
   const wordPasses: OcrWord[][] = [
-    wholeScoped,
     newPassData[`${name}_88_3`] ?? [],
     newPassData[`${name}_88_11`] ?? [],
     newPassData[`${name}_92_3`] ?? [],
     newPassData[`${name}_92_11`] ?? [],
+    wholeScoped,
   ];
   const passes = wordPasses.map((words) => wordsToCandidates(words, tab));
   const cells = mergeMetricCells(
@@ -262,6 +298,7 @@ describe('per-cell voting on the new photos (7953-7955)', () => {
     expect(values.get('Fuel Level')).toBe(65.1);
     expect(values.get('Speed')).toBe(0);
     expect(values.get('Battery Voltage')).toBe(14);
+    expect(formatMetricValue('Battery Voltage', values.get('Battery Voltage') ?? 0)).toBe('14.0');
     expect(values.get('Ignition Timing')).toBe(8.5);
     expect(values.get('Engine Load')).toBe(28);
     expect(values.get('A/F B1S1')).toBe(14.54);
@@ -274,8 +311,53 @@ describe('per-cell voting on the new photos (7953-7955)', () => {
     const values = readNewPhoto('7955', 3);
     expect(values.get('Boost Pressure')).toBe(-9.6);
     expect(values.get('Instant KPL')).toBe(0);
+    expect(formatMetricValue('Instant KPL', values.get('Instant KPL') ?? 0)).toBe('0.00');
     expect(values.get('TFT')).toBe(75);
     expect(values.get('Engine Load')).toBe(27);
     expect(values.get('Trip KPL')).toBe(12.55);
+  });
+});
+
+describe('whole-photo tie-break', () => {
+  const cell = {
+    metric: 'Cat Temp B1S2',
+    labelBox: null,
+    box: { x0: 0.4, y0: 0.4, x1: 0.6, y1: 0.5 },
+  };
+  const reading = (value: number, confidence: number): OcrCandidate => ({
+    id: crypto.randomUUID(),
+    label: '',
+    value,
+    bbox: { x0: 0.45, y0: 0.42, x1: 0.55, y1: 0.48 },
+    screenTab: 2,
+    confidence,
+  });
+
+  it('prefers a confident whole-photo read over two shaky threshold votes', () => {
+    const selection = selectMetricValues(
+      [cell],
+      [
+        [reading(907, 60)],
+        [reading(207, 65)],
+        [reading(907, 48)],
+        [reading(507, 96)],
+      ],
+      2,
+    );
+    expect(selection.values.get('Cat Temp B1S2')?.value).toBe(507);
+  });
+
+  it('keeps the threshold majority when it has three agreeing passes', () => {
+    const selection = selectMetricValues(
+      [cell],
+      [
+        [reading(907, 60)],
+        [reading(907, 65)],
+        [reading(507, 96)],
+        [reading(907, 80)],
+      ],
+      2,
+    );
+    expect(selection.values.get('Cat Temp B1S2')?.value).toBe(907);
   });
 });

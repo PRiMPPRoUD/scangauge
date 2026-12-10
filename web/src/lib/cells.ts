@@ -34,6 +34,8 @@ const CELL_HALF_WIDTH = 0.06;
 const VALUE_HEIGHT = 0.07;
 const MATCH_PAD = 0.03;
 const MAX_CELL_WIDTH = 0.17;
+/** A whole-photo reading at least this confident can break a shaky 2-2 split. */
+const WHOLE_PHOTO_MIN_CONFIDENCE = 90;
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
@@ -313,6 +315,19 @@ function pickBest(tallies: Tally[]): Tally {
   })[0];
 }
 
+function averageConfidence(tally: Tally): number {
+  return tally.confidenceSum / tally.occurrences;
+}
+
+/**
+ * The value a single pass read for this cell. A pass that produced more than
+ * one different number is ambiguous, so it cannot act as a tie-breaker.
+ */
+function tallyFromPass(tallies: Map<number, Tally>, pass: number): Tally | null {
+  const matches = [...tallies.values()].filter((tally) => tally.passes.has(pass));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 /**
  * Vote on every metric cell using all full-display OCR passes.
  *
@@ -325,6 +340,7 @@ export function selectMetricValues(
   cells: MetricCell[],
   passes: OcrCandidate[][],
   tab: ScreenTab,
+  wholePassIndex: number = passes.length - 1,
 ): MetricSelection {
   const values = new Map<string, CellRead>();
   const fallbacks = new Map<string, CellRead>();
@@ -347,6 +363,23 @@ export function selectMetricValues(
     }
 
     const best = pickBest([...tallies.values()]);
+    // The whole-display pass is the only unthresholded view. When the
+    // thresholded passes are split and their best tally is thin, a confident
+    // whole-photo read is the better witness: thresholding can split a "5"
+    // into something that reads as "9" or "2" (7954's Cat Temp B1S2), while
+    // the untouched photo keeps the stroke intact.
+    const whole = tallyFromPass(tallies, wholePassIndex);
+    if (
+      whole &&
+      whole !== best &&
+      best.passes.size <= 2 &&
+      averageConfidence(whole) >= WHOLE_PHOTO_MIN_CONFIDENCE &&
+      averageConfidence(whole) > averageConfidence(best)
+    ) {
+      values.set(cell.metric, toRead(whole));
+      continue;
+    }
+
     if (best.passes.size >= 2) {
       values.set(cell.metric, toRead(best));
       continue;
@@ -432,15 +465,25 @@ export function applyCellReads(
     }));
     const read = chooseCellValue(corrected);
     const fallback = selection.fallbacks.get(cell.metric);
+    const votes = read
+      ? corrected.filter((candidate) => candidate.value === read.value).length
+      : 0;
+
+    if (!fallback) {
+      // With no full-display reading to compare against, only a close-up that
+      // agrees with itself or is genuinely confident is trustworthy; a lone
+      // low-confidence token is usually a neighbouring glyph or a speck.
+      if (read && (votes >= 2 || read.confidence >= 60)) {
+        values.set(cell.metric, read);
+      }
+      continue;
+    }
+
     // A hesitant close-up that disagrees with a full-display reading is more
     // likely to have caught a neighbouring glyph than to have found the truth.
     // Overriding a fallback therefore needs either agreement between close-up
     // variants, or a sign-only difference (the classic recovered minus sign).
-    const votes = read
-      ? corrected.filter((candidate) => candidate.value === read.value).length
-      : 0;
     const mayOverrideFallback =
-      !fallback ||
       !read ||
       read.value === fallback.value ||
       read.value === -fallback.value ||
@@ -448,12 +491,12 @@ export function applyCellReads(
     if (
       read &&
       mayOverrideFallback &&
-      !(fallback && read.confidence < 50 && read.value !== fallback.value)
+      !(read.confidence < 50 && read.value !== fallback.value)
     ) {
       values.set(cell.metric, read);
       continue;
     }
-    if (fallback) values.set(cell.metric, fallback);
+    values.set(cell.metric, fallback);
   }
   return values;
 }
