@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SettingsView } from './SettingsView';
 import { renderWithApp } from '../test/renderWithApp';
 import { allRules } from '../db/alertRules';
+import { getSettings } from '../db/settings';
 
 vi.mock('../lib/pdf', () => ({ downloadReport: vi.fn() }));
 
@@ -18,6 +19,23 @@ it('adds an alert rule', async () => {
   await waitFor(async () => {
     const rules = await allRules(db);
     expect(rules.some((r) => r.metric === 'Intake Temp' && r.threshold === 60)).toBe(true);
+  });
+});
+
+it('saves anomaly detection preferences', async () => {
+  const { db } = await renderWithApp(<SettingsView />);
+
+  const toggle = (await screen.findByLabelText('Detect unusual readings')) as HTMLInputElement;
+  expect(toggle.checked).toBe(true);
+  fireEvent.click(toggle);
+
+  const sensitivity = (await screen.findByLabelText('Sensitivity')) as HTMLSelectElement;
+  fireEvent.change(sensitivity, { target: { value: 'high' } });
+
+  await waitFor(async () => {
+    const settings = await getSettings(db);
+    expect(settings.anomalyDetection).toBe(false);
+    expect(settings.anomalySensitivity).toBe('high');
   });
 });
 

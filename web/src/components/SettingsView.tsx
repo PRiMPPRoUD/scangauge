@@ -5,12 +5,12 @@ import { allMetrics } from '../db/metrics';
 import { allReadings, deleteAllReadings } from '../db/readings';
 import { downloadReport } from '../lib/pdf';
 import { requestNotificationPermission } from '../lib/notifications';
-import type { AlertOp, AlertRule, MetricDef } from '../types';
+import type { AlertOp, AlertRule, AnomalySensitivity, MetricDef } from '../types';
 
 const OPERATORS: AlertOp[] = ['>', '<', '>=', '<='];
 
 export function SettingsView() {
-  const { db, revision, refresh } = useApp();
+  const { db, revision, refresh, settings, updateSettings } = useApp();
   const [rules, setRules] = useState<AlertRule[]>([]);
   const [metrics, setMetrics] = useState<MetricDef[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -180,6 +180,40 @@ export function SettingsView() {
         ) : (
           <button onClick={() => setShowAdd(true)}>Add rule</button>
         )}
+      </section>
+
+      <section className="card">
+        <h2>Anomaly detection</h2>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            aria-label="Detect unusual readings"
+            checked={settings.anomalyDetection}
+            onChange={(event) =>
+              void updateSettings({ anomalyDetection: event.target.checked })
+            }
+          />
+          <span>Detect unusual readings</span>
+        </label>
+        <label>
+          Sensitivity
+          <select
+            aria-label="Sensitivity"
+            value={settings.anomalySensitivity}
+            onChange={(event) =>
+              void updateSettings({
+                anomalySensitivity: event.target.value as AnomalySensitivity,
+              })
+            }
+          >
+            <option value="low">Low</option>
+            <option value="normal">Normal</option>
+            <option value="high">High</option>
+          </select>
+        </label>
+        <p className="muted">
+          Uses this device's own reading history. Nothing leaves the phone.
+        </p>
       </section>
 
       <section className="card">

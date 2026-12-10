@@ -5,13 +5,26 @@ const DEFAULT_SETTINGS: AppSettings = {
   id: 'app',
   onboardingDone: false,
   theme: 'dark',
+  anomalyDetection: true,
+  anomalySensitivity: 'normal',
 };
 
 export async function getSettings(db: DB): Promise<AppSettings> {
   const existing = await db.get('settings', 'app');
-  if (existing) return existing;
-  await db.put('settings', DEFAULT_SETTINGS);
-  return DEFAULT_SETTINGS;
+  if (!existing) {
+    await db.put('settings', DEFAULT_SETTINGS);
+    return DEFAULT_SETTINGS;
+  }
+
+  // Merge defaults so installs created before a setting existed get it filled.
+  const merged: AppSettings = { ...DEFAULT_SETTINGS, ...existing, id: 'app' };
+  if (
+    existing.anomalyDetection === undefined ||
+    existing.anomalySensitivity === undefined
+  ) {
+    await db.put('settings', merged);
+  }
+  return merged;
 }
 
 export async function updateSettings(

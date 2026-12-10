@@ -12,3 +12,10 @@ it('defaults onboarding to false and persists updates', async () => {
   await updateSettings(db, { onboardingDone: true });
   expect((await getSettings(db)).onboardingDone).toBe(true);
 });
+
+it('fills missing anomaly settings for existing installs', async () => {
+  await db.put('settings', { id: 'app', onboardingDone: true, theme: 'dark' } as never);
+  const settings = await getSettings(db);
+  expect(settings.anomalyDetection).toBe(true);
+  expect(settings.anomalySensitivity).toBe('normal');
+});

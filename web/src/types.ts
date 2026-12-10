@@ -40,6 +40,8 @@ export interface AppSettings {
   id: 'app';
   onboardingDone: boolean;
   theme: 'dark';
+  anomalyDetection: boolean;
+  anomalySensitivity: AnomalySensitivity;
 }
 
 export interface OcrWord {
