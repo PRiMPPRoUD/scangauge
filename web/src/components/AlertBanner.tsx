@@ -21,10 +21,17 @@ export function AlertBanner() {
 
   return (
     <div className="alert-banner" role="alert">
-      <div>
-        <strong>{alert.metric}</strong> = {alert.value.toFixed(1)} ({alert.rule.op}{' '}
-        {alert.rule.threshold})
-      </div>
+      {alert.kind === 'rule' ? (
+        <div>
+          <strong>{alert.metric}</strong> = {alert.value.toFixed(1)} ({alert.rule.op}{' '}
+          {alert.rule.threshold})
+        </div>
+      ) : (
+        <div>
+          <strong>Unusual: {alert.metric}</strong> = {alert.value.toFixed(1)} (
+          {alert.reason})
+        </div>
+      )}
       <button aria-label="Dismiss alert" onClick={() => setAlert(null)}>
         Dismiss
       </button>

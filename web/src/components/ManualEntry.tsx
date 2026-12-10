@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useApp } from '../state/AppContext';
 import { allMetrics } from '../db/metrics';
 import { saveReadingWithAlerts } from '../lib/saveReading';
-import { showAlertNotification } from '../lib/notifications';
+import { showAlertNotification, showAnomalyNotification } from '../lib/notifications';
 import type { MetricDef, ScreenTab } from '../types';
 
 const TABS: ScreenTab[] = [1, 2, 3];
@@ -43,7 +43,7 @@ export function ManualEntry({ onClose }: { onClose: () => void }) {
     setSaving(true);
     setError('');
 
-    const { firedAlerts } = await saveReadingWithAlerts(db, {
+    const { firedAlerts, anomaly } = await saveReadingWithAlerts(db, {
       metric,
       value: parsed,
       timestamp: Date.now(),
@@ -51,6 +51,10 @@ export function ManualEntry({ onClose }: { onClose: () => void }) {
       screenTab: tab,
       notes: notes.trim() || undefined,
     });
+
+    if (anomaly) {
+      showAnomalyNotification(metric, parsed, anomaly.reason ?? 'Unusual reading');
+    }
 
     for (const alert of firedAlerts) {
       showAlertNotification(alert.rule.metric, alert.value, alert.rule);

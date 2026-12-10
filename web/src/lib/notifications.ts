@@ -1,10 +1,8 @@
 import type { AlertRule } from '../types';
 
-export interface InAppAlert {
-  metric: string;
-  value: number;
-  rule: AlertRule;
-}
+export type InAppAlert =
+  | { kind: 'rule'; metric: string; value: number; rule: AlertRule }
+  | { kind: 'anomaly'; metric: string; value: number; reason: string };
 
 type AlertListener = (alert: InAppAlert) => void;
 const listeners = new Set<AlertListener>();
@@ -39,7 +37,7 @@ export function showAlertNotification(
   value: number,
   rule: AlertRule,
 ): void {
-  const alert = { metric, value, rule };
+  const alert: InAppAlert = { kind: 'rule', metric, value, rule };
   for (const listener of listeners) {
     listener(alert);
   }
@@ -53,5 +51,20 @@ export function showAlertNotification(
     });
   } catch {
     // Notifications are optional; never break a save because of them.
+  }
+}
+
+/**
+ * In-app-only notice that a saved value is unusual for this car. OS
+ * notifications stay reserved for the user's own threshold rules.
+ */
+export function showAnomalyNotification(
+  metric: string,
+  value: number,
+  reason: string,
+): void {
+  const alert: InAppAlert = { kind: 'anomaly', metric, value, reason };
+  for (const listener of listeners) {
+    listener(alert);
   }
 }

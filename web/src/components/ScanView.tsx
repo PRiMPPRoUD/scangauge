@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useApp } from '../state/AppContext';
 import { TAB_METRICS } from '../db/metrics';
 import { saveReadingWithAlerts } from '../lib/saveReading';
-import { showAlertNotification } from '../lib/notifications';
+import { showAlertNotification, showAnomalyNotification } from '../lib/notifications';
 import { downscaleImage, type DownscaledImage } from '../lib/image';
 import { scanGaugeAnyTab, candidatesForTab } from '../lib/ocr';
 import { assignCandidates, buildTemplate } from '../lib/template';
@@ -405,13 +405,16 @@ export function ScanView({
     const timestamp = Date.now();
     let saved = 0;
     const saveValue = async (metric: string, value: number, screenTab: ScreenTab) => {
-      const { firedAlerts } = await saveReadingWithAlerts(db, {
+      const { firedAlerts, anomaly } = await saveReadingWithAlerts(db, {
         metric,
         value,
         timestamp,
         source: 'photo',
         screenTab,
       });
+      if (anomaly) {
+        showAnomalyNotification(metric, value, anomaly.reason ?? 'Unusual reading');
+      }
       for (const alert of firedAlerts) {
         showAlertNotification(alert.rule.metric, alert.value, alert.rule);
       }
