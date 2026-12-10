@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../state/AppContext';
 import { TAB_METRICS } from '../db/metrics';
+import { allReadings } from '../db/readings';
 import { saveReadingWithAlerts } from '../lib/saveReading';
 import { showAlertNotification, showAnomalyNotification } from '../lib/notifications';
 import { downscaleImage, type DownscaledImage } from '../lib/image';
@@ -8,7 +9,8 @@ import { scanGaugeAnyTab, candidatesForTab } from '../lib/ocr';
 import { assignCandidates, buildTemplate } from '../lib/template';
 import { formatMetricValue } from '../lib/format';
 import { parseNumber } from '../lib/parse';
-import type { Box, OcrCandidate, OcrWord, ScreenTab } from '../types';
+import { assessValue, baselinesForReadings } from '../lib/anomaly';
+import type { Box, OcrCandidate, OcrWord, Reading, ScreenTab } from '../types';
 
 const MAX_PHOTOS = 3;
 
@@ -107,10 +109,23 @@ export function ScanView({
   onSaved?: () => void;
   onManualEntry?: () => void;
 }) {
-  const { db, refresh } = useApp();
+  const { db, refresh, revision, settings } = useApp();
   const [photos, setPhotos] = useState<PhotoState[]>([]);
   const [message, setMessage] = useState('');
+  const [history, setHistory] = useState<Reading[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    allReadings(db).then((loaded) => {
+      if (!cancelled) setHistory(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [db, revision]);
+
+  const baselines = useMemo(() => baselinesForReadings(history), [history]);
 
   const tabMetrics = useMemo(() => TAB_METRICS, []);
 
@@ -132,25 +147,32 @@ export function ScanView({
    * Values that would be saved for one photo, in the fixed gauge order.
    * An edit always wins over the OCR reading; clearing a cell omits it.
    */
+  function resolvedValue(
+    photo: PhotoState,
+    metric: string,
+    candidateValue: number | null,
+  ): number | null {
+    const draft = photo.draft[metric];
+    if (draft?.dirty) {
+      if (draft.value.trim() === '') return null;
+      const parsed = parseNumber(draft.value);
+      return parsed === null ? null : toStoredValue(metric, parsed);
+    }
+    const edited = photo.manual[metric];
+    if (edited !== undefined) {
+      if (edited.trim() === '') return null;
+      const parsed = parseNumber(edited);
+      return parsed === null ? null : toStoredValue(metric, parsed);
+    }
+    return candidateValue;
+  }
+
   function cellValues(photo: PhotoState): Map<string, number> {
     const values = new Map<string, number>();
     if (photo.tab === null) return values;
     for (const cell of buildTemplate(photo.candidates, photo.mapping, photo.tab)) {
-      const draft = photo.draft[cell.metric];
-      if (draft?.dirty) {
-        if (draft.value.trim() === '') continue;
-        const parsed = parseNumber(draft.value);
-        if (parsed !== null) values.set(cell.metric, toStoredValue(cell.metric, parsed));
-        continue;
-      }
-      const edited = photo.manual[cell.metric];
-      if (edited !== undefined) {
-        if (edited.trim() === '') continue;
-        const parsed = parseNumber(edited);
-        if (parsed !== null) values.set(cell.metric, toStoredValue(cell.metric, parsed));
-        continue;
-      }
-      if (cell.candidate) values.set(cell.metric, cell.candidate.value);
+      const value = resolvedValue(photo, cell.metric, cell.candidate?.value ?? null);
+      if (value !== null) values.set(cell.metric, value);
     }
     return values;
   }
@@ -326,6 +348,21 @@ export function ScanView({
                 ? formatMetricValue(cell.metric, candidate.value)
                 : '';
             const inputValue = draft !== undefined ? draft.value : withoutSign(committed);
+            const valueNumber = resolvedValue(
+              photo,
+              cell.metric,
+              candidate?.value ?? null,
+            );
+            const assessment =
+              settings.anomalyDetection && valueNumber !== null
+                ? assessValue(
+                    cell.metric,
+                    valueNumber,
+                    baselines.get(cell.metric) ?? null,
+                    settings.anomalySensitivity,
+                  )
+                : null;
+            const suspect = assessment?.level === 'warn';
             const name = <div className="template-name">{cell.metric}</div>;
             const value = (
               <div className="template-value">
@@ -348,7 +385,7 @@ export function ScanView({
             );
             return (
               <div
-                className="template-cell"
+                className={`template-cell${suspect ? ' template-cell--suspect' : ''}`}
                 data-testid="template-cell"
                 data-metric={cell.metric}
                 key={cell.metric}
@@ -363,6 +400,15 @@ export function ScanView({
                     {name}
                     {value}
                   </>
+                )}
+                {suspect && (
+                  <div
+                    className="template-warning"
+                    title={assessment?.reason ?? 'Check value'}
+                    aria-label={assessment?.reason ?? 'Check value'}
+                  >
+                    ⚠ Check value
+                  </div>
                 )}
               </div>
             );

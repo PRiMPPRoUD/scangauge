@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ScanView } from './ScanView';
 import { renderWithApp } from '../test/renderWithApp';
-import { allReadings } from '../db/readings';
+import { addReading, allReadings } from '../db/readings';
 import { scanGaugeAnyTab, candidatesForTab } from '../lib/ocr';
 import type { OcrCandidate } from '../types';
 
@@ -544,6 +544,60 @@ it('offers the template for manual entry when nothing could be read', async () =
       expect.objectContaining({ metric: 'Fuel Level', value: 55, screenTab: 2 }),
     ]);
   });
+});
+
+it('warns about a suspicious scanned value and clears the warning when edited', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Coolant Temp', 140, 0.8, 0.2)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  await renderWithApp(<ScanView />, {
+    seed: async (db) => {
+      for (const [index, value] of [98, 99, 100, 101, 102, 100].entries()) {
+        await addReading(db, {
+          metric: 'Coolant Temp',
+          value,
+          timestamp: index + 1,
+          source: 'photo',
+          screenTab: 1,
+        });
+      }
+    },
+  });
+  changeFiles(1);
+
+  const input = await findValueInput('Coolant Temp');
+  const cell = input.closest('.template-cell') as HTMLElement;
+  expect(within(cell).getByText('⚠ Check value')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Save Readings' })).not.toBeDisabled();
+
+  fireEvent.focus(input);
+  fireEvent.change(valueInput('Coolant Temp'), { target: { value: '100' } });
+
+  const editedCell = valueInput('Coolant Temp').closest('.template-cell') as HTMLElement;
+  expect(within(editedCell).queryByText('⚠ Check value')).toBeNull();
+});
+
+it('does not warn about an ordinary scan', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Coolant Temp', 105, 0.8, 0.2)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  await findValueInput('Coolant Temp');
+  expect(screen.queryByText('⚠ Check value')).toBeNull();
 });
 
 it('allows picking from the photo library instead of forcing the camera', async () => {
