@@ -12,6 +12,18 @@ import type { Box, OcrCandidate, OcrWord, ScreenTab } from '../types';
 
 const MAX_PHOTOS = 3;
 
+/** Only Boost Pressure can be negative; its minus sign is fixed in the cell. */
+const SIGNED_METRIC = 'Boost Pressure';
+
+/** Values are edited as magnitudes; the sign is shown separately. */
+function withoutSign(value: string): string {
+  return value.replace(/-/g, '');
+}
+
+function toStoredValue(metric: string, value: number): number {
+  return metric === SIGNED_METRIC ? -Math.abs(value) : value;
+}
+
 export interface PhotoState {
   id: string;
   fileName: string;
@@ -125,14 +137,14 @@ export function ScanView({
       if (draft?.dirty) {
         if (draft.value.trim() === '') continue;
         const parsed = parseNumber(draft.value);
-        if (parsed !== null) values.set(cell.metric, parsed);
+        if (parsed !== null) values.set(cell.metric, toStoredValue(cell.metric, parsed));
         continue;
       }
       const edited = photo.manual[cell.metric];
       if (edited !== undefined) {
         if (edited.trim() === '') continue;
         const parsed = parseNumber(edited);
-        if (parsed !== null) values.set(cell.metric, parsed);
+        if (parsed !== null) values.set(cell.metric, toStoredValue(cell.metric, parsed));
         continue;
       }
       if (cell.candidate) values.set(cell.metric, cell.candidate.value);
@@ -245,7 +257,7 @@ export function ScanView({
         if (photo.id !== photoId) return photo;
         return {
           ...photo,
-          draft: { ...photo.draft, [metric]: { value, dirty: true } },
+          draft: { ...photo.draft, [metric]: { value: withoutSign(value), dirty: true } },
         };
       }),
     );
@@ -264,22 +276,6 @@ export function ScanView({
           ...photo,
           draft: nextDraft,
           manual: { ...photo.manual, [metric]: draft.value },
-        };
-      }),
-    );
-  };
-
-  const toggleSign = (photoId: string, metric: string) => {
-    setPhotos((current) =>
-      current.map((photo) => {
-        if (photo.id !== photoId) return photo;
-        const draft = photo.draft[metric] ?? { value: '', dirty: false };
-        const value = draft.value.startsWith('-')
-          ? draft.value.slice(1)
-          : `-${draft.value}`;
-        return {
-          ...photo,
-          draft: { ...photo.draft, [metric]: { value, dirty: true } },
         };
       }),
     );
@@ -326,10 +322,13 @@ export function ScanView({
               : candidate
                 ? formatMetricValue(cell.metric, candidate.value)
                 : '';
-            const inputValue = draft !== undefined ? draft.value : committed;
+            const inputValue = draft !== undefined ? draft.value : withoutSign(committed);
             const name = <div className="template-name">{cell.metric}</div>;
             const value = (
               <div className="template-value">
+                {cell.metric === SIGNED_METRIC && (
+                  <span className="sign-prefix" aria-hidden="true">−</span>
+                )}
                 <input
                   className="template-input"
                   aria-label={`Value for ${cell.metric}`}
@@ -342,18 +341,6 @@ export function ScanView({
                   onBlur={() => commitDraft(photo.id, cell.metric)}
                   onChange={(event) => setDraft(photo.id, cell.metric, event.target.value)}
                 />
-                <button
-                  type="button"
-                  className="sign-toggle"
-                  aria-label={`Toggle minus for ${cell.metric}`}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={(event) => {
-                    toggleSign(photo.id, cell.metric);
-                    (event.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
-                  }}
-                >
-                  −
-                </button>
               </div>
             );
             return (

@@ -318,7 +318,7 @@ it('starts editing with an empty field and restores the value when left blank', 
   });
 });
 
-it('uses the minus button to enter and save a negative value', async () => {
+it('shows a fixed minus sign on Boost Pressure and saves the value as negative', async () => {
   vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
     candidates: [candidate('a', 'Boost Pressure', -9.6, 0.2, 0.2)],
     region: null,
@@ -332,13 +332,18 @@ it('uses the minus button to enter and save a negative value', async () => {
   changeFiles(1);
 
   const input = await findValueInput('Boost Pressure');
+  expect(input.value).toBe('9.6');
+  const cell = input.closest('.template-cell') as HTMLElement;
+  expect(within(cell).getByText('−')).toBeTruthy();
+  expect(screen.queryByLabelText('Toggle minus for Boost Pressure')).toBeNull();
+
   fireEvent.focus(input);
-  fireEvent.click(screen.getByLabelText('Toggle minus for Boost Pressure'));
-  expect(valueInput('Boost Pressure').value).toBe('-');
+  expect(valueInput('Boost Pressure').value).toBe('');
 
   fireEvent.change(valueInput('Boost Pressure'), { target: { value: '-8.2' } });
+  expect(valueInput('Boost Pressure').value).toBe('8.2');
   fireEvent.blur(valueInput('Boost Pressure'));
-  expect(valueInput('Boost Pressure').value).toBe('-8.2');
+  expect(valueInput('Boost Pressure').value).toBe('8.2');
 
   fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
   await waitFor(async () => {
@@ -349,9 +354,9 @@ it('uses the minus button to enter and save a negative value', async () => {
   });
 });
 
-it('toggles the minus sign back off', async () => {
+it('does not allow a minus sign on other metrics', async () => {
   vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
-    candidates: [candidate('a', 'Boost Pressure', -9.6, 0.2, 0.2)],
+    candidates: [candidate('a', 'Coolant Temp', 105, 0.8, 0.2)],
     region: null,
     words: [],
     width: 100,
@@ -359,19 +364,24 @@ it('toggles the minus sign back off', async () => {
     tab: 1,
   });
 
-  await renderWithApp(<ScanView />);
+  const { db } = await renderWithApp(<ScanView />);
   changeFiles(1);
 
-  const input = await findValueInput('Boost Pressure');
+  const input = await findValueInput('Coolant Temp');
+  const cell = input.closest('.template-cell') as HTMLElement;
+  expect(within(cell).queryByText('−')).toBeNull();
+
   fireEvent.focus(input);
-  const toggle = screen.getByLabelText('Toggle minus for Boost Pressure');
+  fireEvent.change(valueInput('Coolant Temp'), { target: { value: '-5' } });
+  expect(valueInput('Coolant Temp').value).toBe('5');
 
-  fireEvent.click(toggle);
-  expect(valueInput('Boost Pressure').value).toBe('-');
-
-  fireEvent.change(valueInput('Boost Pressure'), { target: { value: '-8.2' } });
-  fireEvent.click(toggle);
-  expect(valueInput('Boost Pressure').value).toBe('8.2');
+  fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    expect(readings).toEqual([
+      expect.objectContaining({ metric: 'Coolant Temp', value: 5, screenTab: 1 }),
+    ]);
+  });
 });
 
 it('lets the user type a value into a cell the scan could not read', async () => {

@@ -601,24 +601,11 @@ textarea {
   letter-spacing: 0.01em;
 }
 
-.sign-toggle {
+.sign-prefix {
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
-  min-height: 0;
-  padding: 0;
-  border-radius: 7px;
-  border: 1px solid var(--border);
-  background: var(--panel);
   color: var(--muted);
-  font-size: 16px;
   font-weight: 700;
   line-height: 1;
-}
-
-.sign-toggle:hover {
-  border-color: var(--accent);
-  color: var(--text);
 }
 
 .template-value input:hover {
