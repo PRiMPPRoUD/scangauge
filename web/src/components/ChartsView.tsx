@@ -26,10 +26,10 @@ function loadStoredChartView(): StoredChartView {
       metrics: Array.isArray(parsed.metrics)
         ? parsed.metrics.filter((name): name is string => typeof name === 'string')
         : [],
-      normalize: typeof parsed.normalize === 'boolean' ? parsed.normalize : true,
+      normalize: typeof parsed.normalize === 'boolean' ? parsed.normalize : false,
     };
   } catch {
-    return { metrics: [], normalize: true };
+    return { metrics: [], normalize: false };
   }
 }
 

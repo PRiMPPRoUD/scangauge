@@ -88,7 +88,7 @@ it('shows several metrics together after selecting more than one', async () => {
   expect(chart.getAttribute('aria-label')).toMatch(/Coolant Temp/);
 });
 
-it('offers a normalize toggle, on by default', async () => {
+it('offers a normalize toggle, off by default', async () => {
   await renderWithApp(<ChartsView />, {
     seed: async (db) => {
       await addReading(db, {
@@ -102,7 +102,7 @@ it('offers a normalize toggle, on by default', async () => {
   });
 
   const toggle = (await screen.findByLabelText('Normalize scales')) as HTMLInputElement;
-  expect(toggle.checked).toBe(true);
+  expect(toggle.checked).toBe(false);
 });
 
 it('passes one dataset per selected metric to the chart', async () => {
