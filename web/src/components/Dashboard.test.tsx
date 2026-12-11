@@ -32,6 +32,7 @@ it('shows the latest value per metric', async () => {
 
   expect(await screen.findByText('Engine RPM')).toBeTruthy();
   expect(await screen.findByText('900')).toBeTruthy();
+  expect(screen.queryByText('Unusual')).toBeNull();
 });
 
 it('lists unusual readings in the anomaly watch card', async () => {

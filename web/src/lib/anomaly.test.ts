@@ -54,6 +54,14 @@ describe('assessValue', () => {
     expect(result.reason).toMatch(/possible range/);
   });
 
+  it('reports the hard range even when a baseline exists', () => {
+    const baseline = buildBaseline([90, 92, 94, 96, 98, 100])!;
+    const result = assessValue('Coolant Temp', 999, baseline, 'normal');
+    expect(result.level).toBe('warn');
+    expect(result.reason).toMatch(/possible range/);
+    expect(result.z).toBeNull();
+  });
+
   it('does not warn at the hard-range boundary', () => {
     expect(assessValue('Coolant Temp', 150, null, 'normal').level).toBe('ok');
     expect(assessValue('Coolant Temp', -40, null, 'normal').level).toBe('ok');
