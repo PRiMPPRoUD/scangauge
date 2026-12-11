@@ -33,39 +33,45 @@ it('marks anomalous points with their reason', () => {
 });
 
 describe('multiChartData', () => {
-  it('aligns series by timestamp with null gaps', () => {
+  it('keeps each series on its own real timestamps (no exact-match alignment)', () => {
+    // Real scans save one tab at a time, so metrics from different tabs
+    // never share a timestamp. Each series must still carry its points.
     const readings = [
       r(1, 1000, 'A'),
       r(3, 3000, 'A'),
       r(20, 2000, 'B'),
-      r(30, 3000, 'B'),
+      r(30, 4000, 'B'),
     ];
 
     const data = multiChartData(readings, ['A', 'B']);
-    expect(data.labels).toHaveLength(3);
     expect(data.series.map((s) => s.metric)).toEqual(['A', 'B']);
-    expect(data.series[0].data).toEqual([1, null, 3]);
-    expect(data.series[1].data).toEqual([null, 20, 30]);
-    expect(data.series[1].raw).toEqual([null, 20, 30]);
+    expect(data.series[0].points.map((p) => [p.x, p.y])).toEqual([
+      [1000, 1],
+      [3000, 3],
+    ]);
+    expect(data.series[1].points.map((p) => [p.x, p.y])).toEqual([
+      [2000, 20],
+      [4000, 30],
+    ]);
     expect(data.series[0].color).not.toBe(data.series[1].color);
   });
 
-  it('normalizes each series to 0-100 by its own range', () => {
+  it('normalizes each series to 0-100 by its own range, keeping raw values', () => {
     const readings = [r(10, 1000, 'A'), r(20, 2000, 'A'), r(30, 3000, 'A')];
 
     const data = multiChartData(readings, ['A'], 30, new Map(), true);
-    expect(data.series[0].data).toEqual([0, 50, 100]);
-    expect(data.series[0].raw).toEqual([10, 20, 30]);
+    expect(data.series[0].points.map((p) => p.y)).toEqual([0, 50, 100]);
+    expect(data.series[0].points.map((p) => p.raw)).toEqual([10, 20, 30]);
   });
 
   it('normalizes a flat series to the middle', () => {
     const readings = [r(7, 1000, 'A'), r(7, 2000, 'A')];
 
     const data = multiChartData(readings, ['A'], 30, new Map(), true);
-    expect(data.series[0].data).toEqual([50, 50]);
+    expect(data.series[0].points.map((p) => p.y)).toEqual([50, 50]);
   });
 
-  it('aligns anomaly flags and reasons with the series', () => {
+  it('attaches anomaly flags and reasons to their own points', () => {
     const hot = r(30, 3000, 'B');
     const anomalies = new Map([
       [
@@ -76,21 +82,25 @@ describe('multiChartData', () => {
     const readings = [r(20, 2000, 'B'), hot];
 
     const data = multiChartData(readings, ['B'], 30, anomalies);
-    expect(data.series[0].anomalies).toEqual([false, true]);
-    expect(data.series[0].reasons).toEqual([null, 'Outside the usual range']);
+    expect(data.series[0].points.map((p) => p.anomaly)).toEqual([false, true]);
+    expect(data.series[0].points.map((p) => p.reason)).toEqual([
+      null,
+      'Outside the usual range',
+    ]);
   });
 
-  it('keeps only the last limit distinct timestamps', () => {
+  it('keeps only points inside the last limit distinct timestamps', () => {
     const readings = [
       r(1, 1000, 'A'),
       r(2, 2000, 'A'),
       r(3, 3000, 'A'),
       r(4, 4000, 'A'),
+      r(9, 500, 'B'),
     ];
 
-    const data = multiChartData(readings, ['A'], 2);
-    expect(data.labels).toHaveLength(2);
-    expect(data.series[0].data).toEqual([3, 4]);
+    const data = multiChartData(readings, ['A', 'B'], 2);
+    expect(data.series[0].points.map((p) => p.y)).toEqual([3, 4]);
+    expect(data.series[1].points).toEqual([]);
   });
 });
 

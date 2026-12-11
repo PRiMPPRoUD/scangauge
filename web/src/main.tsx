@@ -3,9 +3,11 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { openDatabase } from './db/database';
 import { seedIfNeeded } from './db/metrics';
+import { reloadOnControllerChange } from './lib/swUpdate';
 import './styles.css';
 
 async function start() {
+  reloadOnControllerChange();
   const db = await openDatabase();
   await seedIfNeeded(db);
 

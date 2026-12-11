@@ -3,17 +3,50 @@ import Chart from 'chart.js/auto';
 import { useApp } from '../state/AppContext';
 import { allReadings } from '../db/readings';
 import { allMetrics } from '../db/metrics';
-import { multiChartData, type MultiChartData } from '../lib/chart';
+import {
+  multiChartData,
+  type ChartSeriesPoint,
+  type MultiChartData,
+} from '../lib/chart';
 import { detectAnomalies } from '../lib/anomaly';
 import { formatMetricValue } from '../lib/format';
 import type { MetricDef, Reading } from '../types';
+
+const STORAGE_KEY = 'scangauge:chart-view';
+
+interface StoredChartView {
+  metrics: string[];
+  normalize: boolean;
+}
+
+function loadStoredChartView(): StoredChartView {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '') as Partial<StoredChartView>;
+    return {
+      metrics: Array.isArray(parsed.metrics)
+        ? parsed.metrics.filter((name): name is string => typeof name === 'string')
+        : [],
+      normalize: typeof parsed.normalize === 'boolean' ? parsed.normalize : true,
+    };
+  } catch {
+    return { metrics: [], normalize: true };
+  }
+}
+
+function storeChartView(view: StoredChartView): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(view));
+  } catch {
+    // Storage can be unavailable (private mode); selection just won't persist.
+  }
+}
 
 export function ChartsView() {
   const { db, revision, settings } = useApp();
   const [readings, setReadings] = useState<Reading[]>([]);
   const [metrics, setMetrics] = useState<MetricDef[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [normalize, setNormalize] = useState(true);
+  const [selected, setSelected] = useState<string[]>(() => loadStoredChartView().metrics);
+  const [normalize, setNormalize] = useState<boolean>(() => loadStoredChartView().normalize);
 
   useEffect(() => {
     let cancelled = false;
@@ -26,7 +59,9 @@ export function ChartsView() {
       setReadings(loadedReadings);
       setMetrics(loadedMetrics);
       setSelected((current) => {
-        if (current.length > 0) return current;
+        const known = new Set(loadedMetrics.map((metric) => metric.name));
+        const valid = current.filter((name) => known.has(name));
+        if (valid.length > 0) return valid;
         const firstWithData = loadedMetrics.find((metric) =>
           loadedReadings.some((reading) => reading.metric === metric.name),
         )?.name;
@@ -61,17 +96,26 @@ export function ChartsView() {
     [metrics],
   );
 
-  const hasAnomaly = data.series.some((series) => series.anomalies.some(Boolean));
-  const hasPoints = data.series.some((series) => series.raw.some((value) => value !== null));
+  const hasAnomaly = data.series.some((series) => series.points.some((point) => point.anomaly));
+  const hasPoints = data.series.some((series) => series.points.length > 0);
+
+  const applySelection = (next: string[]) => {
+    setSelected(next);
+    storeChartView({ metrics: next, normalize });
+  };
 
   const toggleMetric = (name: string) => {
-    setSelected((current) => {
-      if (current.includes(name)) {
-        // Keep at least one series on screen.
-        return current.length > 1 ? current.filter((item) => item !== name) : current;
-      }
-      return [...current, name];
-    });
+    if (selected.includes(name)) {
+      // Keep at least one series on screen.
+      if (selected.length > 1) applySelection(selected.filter((item) => item !== name));
+      return;
+    }
+    applySelection([...selected, name]);
+  };
+
+  const toggleNormalize = (value: boolean) => {
+    setNormalize(value);
+    storeChartView({ metrics: selected, normalize: value });
   };
 
   return (
@@ -101,7 +145,7 @@ export function ChartsView() {
               type="checkbox"
               aria-label="Normalize scales"
               checked={normalize}
-              onChange={(event) => setNormalize(event.target.checked)}
+              onChange={(event) => toggleNormalize(event.target.checked)}
             />
             <span>Normalize scales</span>
           </label>
@@ -145,7 +189,9 @@ function ChartCanvas({
 
     const datasets = data.series.map((series, index) => ({
       label: series.metric,
-      data: series.data,
+      // Points carry their real timestamps, so lines connect along actual
+      // time even when metrics were scanned at different moments.
+      data: series.points,
       yAxisID: normalize ? 'y' : `y${index}`,
       borderColor: series.color,
       backgroundColor: `${series.color}26`,
@@ -153,17 +199,25 @@ function ChartCanvas({
       spanGaps: true,
       fill: data.series.length === 1,
       borderWidth: 2,
-      pointRadius: series.anomalies.map((flag) => (flag ? 5 : 2.5)),
-      pointBackgroundColor: series.anomalies.map((flag) =>
-        flag ? '#ff5a5f' : series.color,
+      pointRadius: series.points.map((point) => (point.anomaly ? 5 : 2.5)),
+      pointBackgroundColor: series.points.map((point) =>
+        point.anomaly ? '#ff5a5f' : series.color,
       ),
-      pointBorderColor: series.anomalies.map((flag) =>
-        flag ? '#ff5a5f' : series.color,
+      pointBorderColor: series.points.map((point) =>
+        point.anomaly ? '#ff5a5f' : series.color,
       ),
     }));
 
     const scales: Record<string, unknown> = {
-      x: { ticks: { color: '#93a3c4' }, grid: { color: '#24314d' } },
+      x: {
+        type: 'linear',
+        ticks: {
+          color: '#93a3c4',
+          maxRotation: 45,
+          callback: (value: number | string) => new Date(Number(value)).toLocaleDateString(),
+        },
+        grid: { color: '#24314d' },
+      },
     };
     if (normalize) {
       scales.y = {
@@ -185,7 +239,7 @@ function ChartCanvas({
 
     const chart = new Chart(canvasRef.current, {
       type: 'line',
-      data: { labels: data.labels, datasets },
+      data: { datasets },
       options: {
         animation: false,
         interaction: { mode: 'index', intersect: false },
@@ -196,18 +250,15 @@ function ChartCanvas({
           },
           tooltip: {
             callbacks: {
-              label: (context: { datasetIndex: number; dataIndex: number }) => {
+              label: (context: { datasetIndex: number; raw: unknown }) => {
                 const series = data.series[context.datasetIndex];
-                const raw = series?.raw[context.dataIndex];
-                if (!series || raw === null || raw === undefined) return '';
+                const point = context.raw as ChartSeriesPoint | undefined;
+                if (!series || !point) return '';
                 const unit = units[series.metric];
-                const base = `${series.metric}: ${formatMetricValue(series.metric, raw)}${
+                const base = `${series.metric}: ${formatMetricValue(series.metric, point.raw)}${
                   unit ? ` ${unit}` : ''
                 }`;
-                const reason = series.reasons[context.dataIndex];
-                return series.anomalies[context.dataIndex] && reason
-                  ? `${base} — ${reason}`
-                  : base;
+                return point.anomaly && point.reason ? `${base} — ${point.reason}` : base;
               },
             },
           },

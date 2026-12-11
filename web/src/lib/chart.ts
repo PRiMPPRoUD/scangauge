@@ -20,19 +20,24 @@ export const CHART_COLORS = [
   '#94a3b8',
 ] as const;
 
+export interface ChartSeriesPoint {
+  /** Reading timestamp (ms) — each series keeps its own, no alignment needed. */
+  x: number;
+  /** Plotted value: normalized 0–100 when requested, otherwise the raw value. */
+  y: number;
+  /** Real reading value, used for tooltips. */
+  raw: number;
+  anomaly: boolean;
+  reason: string | null;
+}
+
 export interface ChartSeries {
   metric: string;
   color: string;
-  /** Plotted values (normalized 0–100 when requested), null where missing. */
-  data: Array<number | null>;
-  /** Real reading values, aligned with `data`. Used for tooltips. */
-  raw: Array<number | null>;
-  anomalies: boolean[];
-  reasons: Array<string | null>;
+  points: ChartSeriesPoint[];
 }
 
 export interface MultiChartData {
-  labels: string[];
   series: ChartSeries[];
 }
 
@@ -55,14 +60,18 @@ export function chartPoints(
 }
 
 /**
- * Align several metrics on one time axis. Scans save every metric with the
- * same timestamp, so exact-timestamp alignment mostly lines up; manual
- * entries leave null gaps. `limit` counts distinct timestamps across all
- * selected metrics, so every series shares the same window.
+ * Collect several metrics as timestamped points on one shared time axis.
+ * Scans save readings tab by tab, so different metrics rarely share an
+ * exact timestamp — aligning everything onto one label grid left most
+ * series as isolated dots. Instead each point keeps its real timestamp
+ * and the chart connects them along actual time.
  *
- * With `normalize`, each series is scaled to 0–100 by its own min/max in the
- * window (a flat series sits at 50) so unlike units can be compared; `raw`
- * keeps the real values for tooltips either way.
+ * `limit` counts distinct timestamps across all selected metrics, so
+ * every series shows the same recent window.
+ *
+ * With `normalize`, each series is scaled to 0–100 by its own min/max in
+ * the window (a flat series sits at 50) so unlike units can be compared;
+ * `raw` keeps the real values for tooltips either way.
  */
 export function multiChartData(
   readings: Reading[],
@@ -72,52 +81,42 @@ export function multiChartData(
   normalize = false,
 ): MultiChartData {
   const selected = readings.filter((reading) => metricNames.includes(reading.metric));
-  const timestamps = [...new Set(selected.map((reading) => reading.timestamp))]
-    .sort((a, b) => a - b)
-    .slice(-limit);
-  const labels = timestamps.map((timestamp) =>
-    new Date(timestamp).toLocaleDateString(),
+  const timestamps = [...new Set(selected.map((reading) => reading.timestamp))].sort(
+    (a, b) => a - b,
   );
-  const indexByTimestamp = new Map(timestamps.map((ts, i) => [ts, i]));
+  const windowStart =
+    timestamps.length > 0 ? timestamps[Math.max(0, timestamps.length - limit)] : Infinity;
 
   const series = metricNames.map((metric, seriesIndex) => {
-    const raw: Array<number | null> = timestamps.map(() => null);
-    const flags: boolean[] = timestamps.map(() => false);
-    const reasons: Array<string | null> = timestamps.map(() => null);
+    const own = selected
+      .filter((reading) => reading.metric === metric && reading.timestamp >= windowStart)
+      .sort((a, b) => a.timestamp - b.timestamp);
 
-    for (const reading of selected) {
-      if (reading.metric !== metric) continue;
-      const index = indexByTimestamp.get(reading.timestamp);
-      if (index === undefined) continue;
-      raw[index] = reading.value;
+    const values = own.map((reading) => reading.value);
+    const min = values.length > 0 ? Math.min(...values) : 0;
+    const max = values.length > 0 ? Math.max(...values) : 0;
+
+    const points = own.map((reading) => {
       const assessment = anomalies.get(readingKey(reading));
-      if (assessment !== undefined) {
-        flags[index] = true;
-        reasons[index] = assessment.reason ?? null;
+      let y = reading.value;
+      if (normalize) {
+        y = max === min ? 50 : ((reading.value - min) / (max - min)) * 100;
       }
-    }
-
-    let data: Array<number | null> = raw;
-    if (normalize) {
-      const present = raw.filter((value): value is number => value !== null);
-      const min = present.length > 0 ? Math.min(...present) : 0;
-      const max = present.length > 0 ? Math.max(...present) : 0;
-      data = raw.map((value) => {
-        if (value === null) return null;
-        if (max === min) return 50;
-        return ((value - min) / (max - min)) * 100;
-      });
-    }
+      return {
+        x: reading.timestamp,
+        y,
+        raw: reading.value,
+        anomaly: assessment !== undefined,
+        reason: assessment?.reason ?? null,
+      };
+    });
 
     return {
       metric,
       color: CHART_COLORS[seriesIndex % CHART_COLORS.length],
-      data,
-      raw,
-      anomalies: flags,
-      reasons,
+      points,
     };
   });
 
-  return { labels, series };
+  return { series };
 }
