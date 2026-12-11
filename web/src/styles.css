@@ -306,6 +306,53 @@ h2 {
   font-weight: 400;
 }
 
+.value-button {
+  background: rgba(77, 141, 255, 0.08);
+  border: 1px dashed var(--border-soft);
+  border-radius: 999px;
+  padding: 6px 14px;
+  min-height: 44px;
+  box-shadow: none;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.value-button:active:not(:disabled) {
+  background: rgba(77, 141, 255, 0.16);
+}
+
+.value .edit-hint {
+  font-size: 12px;
+  color: var(--muted);
+  margin-left: 2px;
+}
+
+.value-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.value-edit input {
+  width: 104px;
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.value-edit .unit {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sign-prefix {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
 /* Forms */
 
 .form {

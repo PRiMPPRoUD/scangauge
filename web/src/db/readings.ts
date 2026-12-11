@@ -11,6 +11,13 @@ export async function allReadings(db: DB): Promise<Reading[]> {
   return readings.sort((a, b) => b.timestamp - a.timestamp);
 }
 
+/** Correct a saved reading's value in place; timestamp and metric stay put. */
+export async function updateReadingValue(db: DB, id: number, value: number): Promise<void> {
+  const reading = await db.get('readings', id);
+  if (!reading) return;
+  await db.put('readings', { ...reading, value });
+}
+
 export async function readingsForMetric(db: DB, metric: string): Promise<Reading[]> {
   const readings = await db.getAllFromIndex('readings', 'by-metric', metric);
   return readings.sort((a, b) => b.timestamp - a.timestamp);

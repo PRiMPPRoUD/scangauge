@@ -7,6 +7,7 @@ import {
   deleteAllReadings,
   latestPerMetric,
   readingsForMetric,
+  updateReadingValue,
 } from './readings';
 import type { Reading } from '../types';
 
@@ -51,6 +52,19 @@ describe('readings store', () => {
     const latest = await latestPerMetric(db);
     expect(latest.A.value).toBe(2);
     expect(latest.B.value).toBe(9);
+  });
+
+  it('updates a reading value in place, keeping the rest untouched', async () => {
+    const firstId = await addReading(db, reading('A', 1, 1000));
+    await addReading(db, reading('A', 2, 2000));
+
+    await updateReadingValue(db, firstId, 42);
+
+    const all = await allReadings(db);
+    expect(all.map((r) => [r.timestamp, r.value])).toEqual([
+      [2000, 2],
+      [1000, 42],
+    ]);
   });
 
   it('deletes everything', async () => {
