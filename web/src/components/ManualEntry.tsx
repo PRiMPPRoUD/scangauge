@@ -43,9 +43,12 @@ export function ManualEntry({ onClose }: { onClose: () => void }) {
     setSaving(true);
     setError('');
 
+    // Boost Pressure is entered as a magnitude and stored negative, like a scan.
+    const storedValue = metric === 'Boost Pressure' ? -Math.abs(parsed) : parsed;
+
     const { firedAlerts, anomaly } = await saveReadingWithAlerts(db, {
       metric,
-      value: parsed,
+      value: storedValue,
       timestamp: Date.now(),
       source: 'manual',
       screenTab: tab,
@@ -53,7 +56,7 @@ export function ManualEntry({ onClose }: { onClose: () => void }) {
     });
 
     if (anomaly) {
-      showAnomalyNotification(metric, parsed, anomaly.reason ?? 'Unusual reading');
+      showAnomalyNotification(metric, storedValue, anomaly.reason ?? 'Unusual reading');
     }
 
     for (const alert of firedAlerts) {

@@ -6,6 +6,9 @@ import { getSettings } from '../db/settings';
 import { evaluateAlert } from './alerts';
 import { assessValue, buildBaseline, type ValueAssessment } from './anomaly';
 
+/** Boost Pressure is stored as a negative magnitude (the gauge's fixed minus). */
+const SIGNED_METRIC = 'Boost Pressure';
+
 export interface SaveResult {
   firedAlerts: Array<{ rule: AlertRule; value: number }>;
   anomaly: ValueAssessment | null;
@@ -20,8 +23,13 @@ export interface SaveResult {
  */
 export async function saveReadingWithAlerts(
   db: DB,
-  reading: Reading,
+  input: Reading,
 ): Promise<SaveResult> {
+  const reading: Reading =
+    input.metric === SIGNED_METRIC
+      ? { ...input, value: -Math.abs(input.value) }
+      : input;
+
   const [baseline, priorReadings, settings] = await Promise.all([
     baselineValue(db, reading.metric),
     readingsForMetric(db, reading.metric),

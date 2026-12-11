@@ -6,6 +6,7 @@ import {
   baselineValue,
   deleteAllReadings,
   latestPerMetric,
+  normalizeBoostReadings,
   readingsForMetric,
   updateReadingValue,
 } from './readings';
@@ -64,6 +65,22 @@ describe('readings store', () => {
     expect(all.map((r) => [r.timestamp, r.value])).toEqual([
       [2000, 2],
       [1000, 42],
+    ]);
+  });
+
+  it('flips legacy positive Boost Pressure readings to negative, once', async () => {
+    await addReading(db, reading('Boost Pressure', 9.6, 1000));
+    await addReading(db, reading('Boost Pressure', -9.4, 2000));
+    await addReading(db, reading('Coolant Temp', 100, 3000));
+
+    await normalizeBoostReadings(db);
+    await normalizeBoostReadings(db);
+
+    const all = await allReadings(db);
+    expect(all.map((r) => [r.metric, r.value])).toEqual([
+      ['Coolant Temp', 100],
+      ['Boost Pressure', -9.4],
+      ['Boost Pressure', -9.6],
     ]);
   });
 

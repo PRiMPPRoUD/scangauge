@@ -20,6 +20,23 @@ it('saves a manually entered value', async () => {
   expect(onClose).toHaveBeenCalled();
 });
 
+it('saves a manually entered Boost Pressure as negative', async () => {
+  const onClose = vi.fn();
+  const { db } = await renderWithApp(<ManualEntry onClose={onClose} />);
+
+  fireEvent.change(await screen.findByLabelText('Metric'), {
+    target: { value: 'Boost Pressure' },
+  });
+  fireEvent.change(screen.getByLabelText('Value'), { target: { value: '9.6' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    expect(readings).toHaveLength(1);
+    expect(readings[0]).toMatchObject({ metric: 'Boost Pressure', value: -9.6 });
+  });
+});
+
 it('rejects a non-numeric value', async () => {
   await renderWithApp(<ManualEntry onClose={() => {}} />);
   fireEvent.change(await screen.findByLabelText('Value'), { target: { value: 'abc' } });

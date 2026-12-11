@@ -164,7 +164,9 @@ export function ScanView({
       const parsed = parseNumber(edited);
       return parsed === null ? null : toStoredValue(metric, parsed);
     }
-    return candidateValue;
+    // Unedited OCR values for Boost Pressure may arrive positive when the
+    // scanner drops the minus sign; the fixed-minus convention still applies.
+    return candidateValue === null ? null : toStoredValue(metric, candidateValue);
   }
 
   function cellValues(photo: PhotoState): Map<string, number> {

@@ -42,6 +42,22 @@ it('flags a clear outlier once a baseline exists, and still saves it', async () 
   expect(await allReadings(db)).toHaveLength(7);
 });
 
+it('stores Boost Pressure as a negative magnitude', async () => {
+  const boost = (value: number): Reading => ({
+    metric: 'Boost Pressure',
+    value,
+    timestamp: Date.now(),
+    source: 'photo',
+    screenTab: 1,
+  });
+
+  await saveReadingWithAlerts(db, boost(9.6));
+  await saveReadingWithAlerts(db, boost(-9.4));
+
+  const stored = (await allReadings(db)).map((r) => r.value).sort((a, b) => a - b);
+  expect(stored).toEqual([-9.6, -9.4]);
+});
+
 it('does not flag during cold start', async () => {
   const result = await saveReadingWithAlerts(db, reading(140));
   expect(result.anomaly).toBeNull();

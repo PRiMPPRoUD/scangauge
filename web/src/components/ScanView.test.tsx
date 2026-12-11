@@ -362,6 +362,31 @@ it('starts editing with an empty field and restores the value when left blank', 
   });
 });
 
+it('saves an unedited Boost Pressure reading as negative even when OCR drops the minus', async () => {
+  vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
+    candidates: [candidate('a', 'Boost Pressure', 9.6, 0.2, 0.2)],
+    region: null,
+    words: [],
+    width: 100,
+    height: 100,
+    tab: 1,
+  });
+
+  const { db } = await renderWithApp(<ScanView />);
+  changeFiles(1);
+
+  const input = await findValueInput('Boost Pressure');
+  expect(input.value).toBe('9.6');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save Readings' }));
+  await waitFor(async () => {
+    const readings = await allReadings(db);
+    expect(readings).toEqual([
+      expect.objectContaining({ metric: 'Boost Pressure', value: -9.6, screenTab: 1 }),
+    ]);
+  });
+});
+
 it('shows a fixed minus sign on Boost Pressure and saves the value as negative', async () => {
   vi.mocked(scanGaugeAnyTab).mockResolvedValueOnce({
     candidates: [candidate('a', 'Boost Pressure', -9.6, 0.2, 0.2)],

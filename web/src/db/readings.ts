@@ -15,7 +15,23 @@ export async function allReadings(db: DB): Promise<Reading[]> {
 export async function updateReadingValue(db: DB, id: number, value: number): Promise<void> {
   const reading = await db.get('readings', id);
   if (!reading) return;
-  await db.put('readings', { ...reading, value });
+  const stored =
+    reading.metric === 'Boost Pressure' ? -Math.abs(value) : value;
+  await db.put('readings', { ...reading, value: stored });
+}
+
+/**
+ * Older builds could store positive Boost Pressure values (OCR dropping the
+ * minus sign, manual entries). Boost is a negative magnitude, so flip any
+ * positive legacy readings once at startup; safe to run on every launch.
+ */
+export async function normalizeBoostReadings(db: DB): Promise<void> {
+  const readings = await db.getAllFromIndex('readings', 'by-metric', 'Boost Pressure');
+  for (const reading of readings) {
+    if (reading.value > 0 && reading.id !== undefined) {
+      await db.put('readings', { ...reading, value: -reading.value });
+    }
+  }
 }
 
 export async function readingsForMetric(db: DB, metric: string): Promise<Reading[]> {
